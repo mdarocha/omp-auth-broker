@@ -143,9 +143,7 @@ async function seedClientUsage(baseUrl: string): Promise<void> {
         if (!response.ok) {
             throw new Error(`Seeding client usage failed with status ${response.status}: ${await response.text()}`);
         }
-        // The broker stamps `last_seen` with Date.now() and lists clients by it. Two reports in the
-        // same millisecond tie and come back in arbitrary order, which flips the screenshot's rows,
-        // so the next report waits for the clock to pass this one's stamp.
+        // Clients sort by a Date.now() `last_seen`; a same-millisecond tie would swap the screenshot's rows.
         const stamped = Date.now();
         while (Date.now() <= stamped) {
             await Bun.sleep(1);

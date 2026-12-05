@@ -1,5 +1,5 @@
 import { getOAuthProvider, getOAuthProviders, refreshOAuthToken } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthCredential, OAuthProvider, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import type { OAuthCredential, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
 import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
 
 const MCP_OAUTH_CREDENTIAL_PREFIX = "mcp_oauth:";
@@ -81,7 +81,7 @@ function filterResourceIndicator(
     return stripSameOriginResource ? undefined : resource;
 }
 
-function isOAuthProvider(provider: string): provider is OAuthProvider {
+function isOAuthProvider(provider: string): boolean {
     return getOAuthProviders().some(({ id }) => id === provider);
 }
 

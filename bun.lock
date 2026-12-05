@@ -35,7 +35,7 @@
     "packages/ui": {
       "name": "@omp-auth-broker/ui",
       "dependencies": {
-        "@lobehub/icons-static-svg": "1.104.0",
+        "@lobehub/icons-static-svg": "1.106.0",
         "lucide-static": "1.82.0",
         "preact": "11.0.1",
         "zod": "4.6.7",
@@ -43,7 +43,7 @@
     },
   },
   "packages": {
-    "@lobehub/icons-static-svg": ["@lobehub/icons-static-svg@1.104.0", "", {}, "sha512-iIZ7qd77hIx9fsbLysXmFYHYKT+cLgSuQVb8/hOfGH06clDpcSo+u7RWcyiBeq9MAcUai+4qvCQXqVDdVe8g3Q=="],
+    "@lobehub/icons-static-svg": ["@lobehub/icons-static-svg@1.106.0", "", {}, "sha512-yRLkEGfCsOh6ZDSIPsA6HrI1ynh9gI1LECZaeFIzpuEHv9ON2i+SzwLnE2iYfW/agsms54QL+OhPde9WpEi/uA=="],
 
     "@oh-my-pi/omptype": ["@oh-my-pi/omptype@18.22.2", "", {}, "sha512-wR5/fhsCUoc4anCiryY4p7MHSMErBgSSAaXQLqzV/Iu4T+UuDQv/0lwH9iN8PVTWSK/nKBu9V7CutCAJW4gWjA=="],
 

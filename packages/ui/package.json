@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@lobehub/icons-static-svg": "1.106.0",
-    "lucide-static": "1.82.0",
+    "@lobehub/icons-static-svg": "1.107.0",
+    "lucide-static": "1.84.0",
     "preact": "11.2.0",
     "zod": "4.6.7"
   },

@@ -143,6 +143,11 @@ async function seedClientUsage(baseUrl: string): Promise<void> {
         if (!response.ok) {
             throw new Error(`Seeding client usage failed with status ${response.status}: ${await response.text()}`);
         }
+        // Clients sort by a Date.now() `last_seen`; a same-millisecond tie would swap the screenshot's rows.
+        const stamped = Date.now();
+        while (Date.now() <= stamped) {
+            await Bun.sleep(1);
+        }
     }
 }
 

@@ -5,7 +5,7 @@
   "dependencies": {
     "@lobehub/icons-static-svg": "1.106.0",
     "lucide-static": "1.82.0",
-    "preact": "11.0.1",
+    "preact": "11.2.0",
     "zod": "4.6.7"
   },
   "scripts": {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { z } from "zod";
 
 const tokenResponseSchema = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-const nativeModuleNames = ["pi_natives.linux-x64-modern.node", "pi_natives.linux-x64-baseline.node"] as const;
+const nativeModuleNames = ["pi_natives.linux-x64.node"] as const;
 type ServerProcess = Bun.Subprocess<"ignore", "pipe", "pipe">;
 
 const readinessTimeoutMs = 30_000;

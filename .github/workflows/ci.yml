@@ -9,8 +9,7 @@ on:
 
 permissions:
   contents: write
-  # Dispatches CI on chore/refresh-screenshots; a GITHUB_TOKEN push or PR never triggers it.
-  actions: write
+  actions: read
   pull-requests: write
 
 jobs:
@@ -116,14 +115,11 @@ jobs:
             exit 0
           fi
           git add docs/screenshots
-          git commit -m "docs: refresh README screenshots [skip ci]"
+          git commit -m "docs: refresh README screenshots"
           git push --force origin "HEAD:$branch"
 
           if [ -z "$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number')" ]; then
             gh pr create --base main --head "$branch" \
               --title "docs: refresh README screenshots" \
-              --body "Automated screenshot refresh from the live UI. CI is dispatched on this branch; merge once Check passes."
+              --body "Automated screenshot refresh from the live UI. GitHub starts no CI for a PR opened with GITHUB_TOKEN, so the required Check is missing. Close and reopen this PR from your own account to run it, then merge."
           fi
-
-          # The required `Check` is only reported for a commit CI ran on, so run it on the refresh branch.
-          gh workflow run ci.yml --ref "$branch"

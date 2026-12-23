@@ -1,7 +1,8 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getConfigRootDir } from "@oh-my-pi/pi-utils";
 import { randomBytes } from "node:crypto";
+import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
 
 export interface TokenFlags {
     regenerate: boolean;
@@ -27,9 +28,11 @@ export async function readToken(): Promise<string | undefined> {
 
 export async function writeToken(token: string): Promise<void> {
     const tokenPath = getTokenFilePath();
-    await mkdir(dirname(tokenPath), { recursive: true });
-    await writeFile(tokenPath, `${token}\n`, { mode: 0o600 });
-    await chmod(tokenPath, 0o600);
+    const stagedPath = `${tokenPath}.${process.pid}.tmp`;
+    await writeFile(stagedPath, `${token}\n`, { mode: 0o600 });
+    await chmod(stagedPath, 0o600);
+    // Readers take no lock, so the token must never be visible half-written.
+    await rename(stagedPath, tokenPath);
 }
 
 export function generateToken(): string {
@@ -37,16 +40,19 @@ export function generateToken(): string {
 }
 
 export async function ensureToken(regenerate = false): Promise<string> {
-    if (!regenerate) {
-        const existing = await readToken();
+    const tokenPath = getTokenFilePath();
+    await mkdir(dirname(tokenPath), { recursive: true });
+
+    return withFileLock(tokenPath, async () => {
+        const existing = regenerate ? undefined : await readToken();
         if (existing) {
             return existing;
         }
-    }
 
-    const token = generateToken();
-    await writeToken(token);
-    return token;
+        const token = generateToken();
+        await writeToken(token);
+        return token;
+    });
 }
 
 export async function runToken(flags: TokenFlags): Promise<void> {

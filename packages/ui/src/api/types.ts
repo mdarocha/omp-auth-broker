@@ -5,6 +5,7 @@ export const providerSchema = z
         id: z.string(),
         name: z.string(),
         pasteCode: z.boolean(),
+        riskWarning: z.string().optional(),
     })
     .passthrough();
 

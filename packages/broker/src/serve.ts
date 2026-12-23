@@ -1,13 +1,13 @@
-import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
-import { getAgentDbPath, logger, VERSION } from "@oh-my-pi/pi-utils";
+import type { AuthStorageOptions, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import { logger, VERSION } from "@oh-my-pi/pi-utils";
+import { openLocalAuthCredentialStore, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
 import type { AuthBrokerServerHandle } from "@oh-my-pi/pi-ai/auth-broker";
-import type { AuthStorageOptions } from "@oh-my-pi/pi-ai";
-import { startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
+import { AuthStorage } from "@oh-my-pi/pi-ai";
 
-import { cacheMcpRefreshMaterial, isManagedMcpOAuthCredentialId, refreshBrokerOAuthCredential } from "./mcp-refresh";
 import { json, rejectDisallowedHost } from "./http";
 import { runAsAuthBroker, setLogFormat } from "./logging";
 import { buildControlRoutes } from "./routes";
+import { refreshBrokerOAuthCredential } from "./mcp-refresh";
 
 import type { BrokerSettings } from "./settings";
 import type { ControlContext } from "./control";
@@ -56,23 +56,19 @@ interface StartServeResourcesOptions {
 }
 
 async function openAuthStorage(authStorageOptions?: AuthStorageOptions): Promise<AuthState> {
-    const store = await SqliteAuthCredentialStore.open(getAgentDbPath());
-    for (const entry of store.listAuthCredentials()) {
-        if (isManagedMcpOAuthCredentialId(entry.provider) && entry.credential.type === "oauth") {
-            cacheMcpRefreshMaterial(entry.provider, entry.credential);
-        }
-    }
+    const store = await openLocalAuthCredentialStore();
     // `authStorageOptions` can override any of these defaults (e.g. the e2e screenshot suite overrides `usageProviderResolver`).
     // The mcp_oauth:* refresh override must stay the default: the headless broker never loads the MCP manager that would otherwise provide it.
     const storage = new AuthStorage(store, {
         refreshOAuthCredential: (...args) => {
-            const [provider, credentialId, credential, signal] = args;
-            return refreshBrokerOAuthCredential(provider, credential, { rowId: credentialId, signal, store });
+            const [provider, , credential, signal, reason] = args;
+            return refreshBrokerOAuthCredential(provider, credential, { reason, signal });
         },
+        refreshOAuthCredentialMints: true,
         ...authStorageOptions,
     });
     try {
-        await storage.reload();
+        await storage.credentials.reload();
     } catch (error) {
         await Promise.resolve(storage.close());
         throw error;

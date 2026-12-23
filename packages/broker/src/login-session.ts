@@ -121,7 +121,11 @@ export function buildLoginController(options: LoginControllerOptions) {
                 session.message = session.message ? `${session.message}\n${progress}` : progress;
             }
         },
-        onPrompt: async ({ message }) => {
+        onPrompt: async ({ message, riskAcknowledgement }) => {
+            // `/api/login` only starts such a login once the user has accepted its warning.
+            if (riskAcknowledgement) {
+                return "yes";
+            }
             if (message) {
                 session.message = session.message ? `${session.message}\n${message}` : message;
             }
@@ -161,7 +165,7 @@ export function runLoginFlow(options: LoginFlowOptions): void {
             failStart(error);
         })
         .finally(() => {
-            void Promise.resolve(storage.reload()).catch((error: unknown) => {
+            void Promise.resolve(storage.credentials.reload()).catch((error: unknown) => {
                 const message = `Credential reload failed: ${errorMessage(error)}`;
                 session.message = session.message ? `${session.message}\n${message}` : message;
             });

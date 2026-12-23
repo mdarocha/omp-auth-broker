@@ -10,6 +10,7 @@ const MCP_SERVER_URL = "https://example.invalid/mcp";
 const MCP_PROVIDER_ID = `mcp_oauth:profile:default:${MCP_SERVER_URL}`;
 const STALE_REFRESH_TOKEN = "stale-mcp-refresh-token";
 const TEST_CLIENT_ID = "mcp-test-client-id";
+const TEST_SCOPE = "files:read offline_access";
 
 test.serial(
     "refreshes broker-backed MCP OAuth credentials via the generic refresh grant",
@@ -25,6 +26,7 @@ test.serial(
                         clientId: TEST_CLIENT_ID,
                         expires: Date.now() + 60 * 60_000,
                         refresh: STALE_REFRESH_TOKEN,
+                        scope: TEST_SCOPE,
                         tokenUrl: mockServer.tokenUrl,
                         type: "oauth",
                     });
@@ -68,7 +70,10 @@ test.serial(
             expect(request.get("grant_type")).toBe("refresh_token");
             expect(request.get("refresh_token")).toBe(STALE_REFRESH_TOKEN);
             expect(request.get("client_id")).toBe(TEST_CLIENT_ID);
+            expect(request.get("scope")).toBe(TEST_SCOPE);
             expect(repeatedRequest.get("refresh_token")).toBe("rotated-mcp-refresh");
+            expect(repeatedRequest.get("client_id")).toBe(TEST_CLIENT_ID);
+            expect(repeatedRequest.get("scope")).toBe(TEST_SCOPE);
         } finally {
             try {
                 await app?.close();

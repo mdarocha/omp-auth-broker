@@ -1,4 +1,5 @@
 import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import type { ApiKeyCredential } from "@oh-my-pi/pi-ai";
 import { getAgentDbPath } from "@oh-my-pi/pi-utils";
 import type { McpStoredOAuthCredential } from "../mcp-refresh";
 
@@ -50,7 +51,10 @@ export function startMockMcpTokenServer(): MockMcpTokenServer {
     };
 }
 
-export async function seedVaultCredential(provider: string, credential: McpStoredOAuthCredential): Promise<void> {
+export async function seedVaultCredential(
+    provider: string,
+    credential: ApiKeyCredential | McpStoredOAuthCredential,
+): Promise<void> {
     // GetAgentDbPath() resolves through PI_CONFIG_DIR.
     // Requiring it here ensures this only touches the isolated temp vault the e2e fixture sets up.
     if (!process.env.PI_CONFIG_DIR) {
@@ -59,7 +63,7 @@ export async function seedVaultCredential(provider: string, credential: McpStore
     const store = await SqliteAuthCredentialStore.open(getAgentDbPath());
     const storage = new AuthStorage(store);
     try {
-        await storage.reload();
+        await storage.credentials.reload();
         await storage.credentials.set(provider, credential);
     } finally {
         storage.close();

@@ -1,6 +1,6 @@
-import { getOAuthProvider, getOAuthProviders, refreshOAuthToken } from "@oh-my-pi/pi-ai/oauth";
-import type { OAuthCredential, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import type { OAuthCredential, OAuthRefreshReason } from "@oh-my-pi/pi-ai";
 import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
+import { refreshProviderOAuthToken } from "@oh-my-pi/pi-ai/oauth";
 
 const MCP_OAUTH_CREDENTIAL_PREFIX = "mcp_oauth:";
 const MCP_OAUTH_PROFILE_CREDENTIAL_PREFIX = `${MCP_OAUTH_CREDENTIAL_PREFIX}profile:`;
@@ -23,24 +23,9 @@ interface RefreshTokenResponse {
 }
 
 interface RefreshOptions {
+    reason?: OAuthRefreshReason;
     signal?: AbortSignal;
-    rowId?: number;
-    store?: SqliteAuthCredentialStore;
 }
-
-interface McpRefreshMaterial {
-    tokenUrl: string;
-    clientId?: string;
-    clientSecret?: string;
-    resource?: string;
-    authorizationUrl?: string;
-}
-
-// MCP OAuth credentials carry `access`/`refresh`/`expires` only once refreshed by the generic OAuth grant below.
-// This caches the token endpoint and client material seen on the first refresh of a credential id.
-// It then reapplies that material on later refreshes of the same credential id.
-// Exported so `serve.ts` can warm this cache from credentials already on disk at startup.
-const mcpRefreshMaterialCache = new Map<string, McpRefreshMaterial>();
 
 function resolveResourceUri(resource: string | undefined): string | undefined {
     const trimmed = resource?.trim();
@@ -81,10 +66,6 @@ function filterResourceIndicator(
     return stripSameOriginResource ? undefined : resource;
 }
 
-function isOAuthProvider(provider: string): boolean {
-    return getOAuthProviders().some(({ id }) => id === provider);
-}
-
 export function isManagedMcpOAuthCredentialId(provider: string): boolean {
     return provider.startsWith(MCP_OAUTH_CREDENTIAL_PREFIX) || provider.startsWith(MCP_OAUTH_LEGACY_CREDENTIAL_PREFIX);
 }
@@ -100,37 +81,6 @@ function mcpOAuthServerUrlFromCredentialId(credentialId: string): string | undef
     }
 
     return undefined;
-}
-
-export function cacheMcpRefreshMaterial(credentialId: string, credential: McpStoredOAuthCredential): void {
-    if (!credential.tokenUrl) {
-        return;
-    }
-
-    mcpRefreshMaterialCache.set(credentialId, {
-        tokenUrl: credential.tokenUrl,
-        clientId: credential.clientId,
-        clientSecret: credential.clientSecret,
-        resource: credential.resource,
-        authorizationUrl: credential.authorizationUrl,
-    });
-}
-
-function materializeRefreshCredential(
-    credentialId: string,
-    credential: McpStoredOAuthCredential,
-): McpStoredOAuthCredential {
-    cacheMcpRefreshMaterial(credentialId, credential);
-    const cached = mcpRefreshMaterialCache.get(credentialId);
-
-    return {
-        ...credential,
-        authorizationUrl: credential.authorizationUrl ?? cached?.authorizationUrl,
-        clientId: credential.clientId ?? cached?.clientId,
-        clientSecret: credential.clientSecret ?? cached?.clientSecret,
-        resource: credential.resource ?? cached?.resource,
-        tokenUrl: credential.tokenUrl ?? cached?.tokenUrl,
-    };
 }
 
 function resolveRefreshResource(
@@ -150,16 +100,18 @@ function resolveRefreshResource(
 
 function buildRefreshParams(credential: McpStoredOAuthCredential, resource: string | undefined): URLSearchParams {
     const params = new URLSearchParams({ grant_type: "refresh_token", refresh_token: credential.refresh });
+    const optionalParams = {
+        client_id: credential.clientId?.trim(),
+        resource,
+        client_secret: credential.clientSecret,
+        // Microsoft Entra v2 refuses a refresh that names no scope when the client is also the resource (AADSTS90009).
+        scope: credential.scope?.trim(),
+    };
 
-    const clientId = credential.clientId?.trim();
-    if (clientId) {
-        params.set("client_id", clientId);
-    }
-    if (resource) {
-        params.set("resource", resource);
-    }
-    if (credential.clientSecret) {
-        params.set("client_secret", credential.clientSecret);
+    for (const [name, value] of Object.entries(optionalParams)) {
+        if (value) {
+            params.set(name, value);
+        }
     }
 
     return params;
@@ -192,7 +144,7 @@ async function requestRefreshToken(
 ): Promise<RefreshTokenResponse> {
     const response = await fetch(tokenUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
         body: params.toString(),
         signal,
     });
@@ -203,52 +155,34 @@ async function requestRefreshToken(
     return parseRefreshTokenResponse(await response.json());
 }
 
-function persistRefreshedCredential(options: RefreshOptions, credential: McpStoredOAuthCredential): void {
-    if (options.rowId !== undefined && options.store) {
-        options.store.updateAuthCredential(options.rowId, credential);
-    }
-}
-
 async function refreshMcpOAuthCredential(
     credentialId: string,
     credential: McpStoredOAuthCredential,
-    options: RefreshOptions = {},
+    signal?: AbortSignal,
 ): Promise<OAuthCredentials> {
-    const refreshCredential = materializeRefreshCredential(credentialId, credential);
-    const tokenUrl = refreshCredential.tokenUrl;
-    if (!refreshCredential.refresh || !tokenUrl) {
+    const { refresh, tokenUrl } = credential;
+    if (!refresh || !tokenUrl) {
         throw new Error("MCP OAuth credential is missing refresh material");
     }
 
-    const resource = resolveRefreshResource(credentialId, refreshCredential, tokenUrl);
-    const data = await requestRefreshToken(tokenUrl, buildRefreshParams(refreshCredential, resource), options.signal);
-    const merged: McpStoredOAuthCredential = {
-        ...refreshCredential,
+    const resource = resolveRefreshResource(credentialId, credential, tokenUrl);
+    const data = await requestRefreshToken(tokenUrl, buildRefreshParams(credential, resource), signal);
+    return {
         access: data.access_token,
         expires: Date.now() + (data.expires_in ?? DEFAULT_EXPIRES_IN_SECONDS) * MILLISECONDS_PER_SECOND,
-        refresh: data.refresh_token ?? refreshCredential.refresh,
+        refresh: data.refresh_token ?? refresh,
     };
-
-    persistRefreshedCredential(options, merged);
-    return merged;
 }
 
+/** `AuthStorage` persists the result, merged over the stored row so MCP refresh material survives rotation. */
 export function refreshBrokerOAuthCredential(
     provider: string,
     credential: McpStoredOAuthCredential,
-    options: RefreshOptions = {},
+    { reason, signal }: RefreshOptions = {},
 ): Promise<OAuthCredentials> {
     if (isManagedMcpOAuthCredentialId(provider)) {
-        return refreshMcpOAuthCredential(provider, credential, options);
+        return refreshMcpOAuthCredential(provider, credential, signal);
     }
 
-    const oauthProvider = getOAuthProvider(provider);
-    if (oauthProvider?.refreshToken) {
-        return oauthProvider.refreshToken(credential, options.signal);
-    }
-    if (!isOAuthProvider(provider)) {
-        throw new Error(`Unknown OAuth provider: ${provider}`);
-    }
-
-    return refreshOAuthToken(provider, credential, options.signal);
+    return refreshProviderOAuthToken(provider, credential, signal, reason);
 }

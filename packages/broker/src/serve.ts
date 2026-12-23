@@ -11,12 +11,13 @@ import { buildControlRoutes } from "./routes";
 import { declineMcpUpload } from "./mcp-upload";
 import { refreshBrokerOAuthCredential } from "./mcp-refresh";
 
-import type { BrokerSettings, McpOAuthOwner } from "./settings";
+import type { BrokerSettings, McpOAuthOwner, UsageApiSettings } from "./settings";
 import type { ControlContext } from "./control";
 import { loadSettings } from "./settings";
 import { logIncomingRequest } from "./request-log";
 import type { ProviderPolicy } from "./provider-policy";
 import { proxyToBroker } from "./proxy";
+import { startUsageApi } from "./usage-api";
 import uiIndex from "../../ui/index.html";
 
 const LOOPBACK_HOSTNAME = "127.0.0.1";
@@ -27,6 +28,8 @@ export interface ServeFlags {
 
 export interface ServeHandle {
     url: string;
+    /** Set when the read-only usage API is enabled. */
+    usageUrl?: string;
     close: () => Promise<void>;
 }
 
@@ -51,6 +54,7 @@ interface CleanupState {
 interface ServeResources {
     broker: AuthBrokerServerHandle;
     server: Bun.Server<undefined>;
+    usageServer?: Bun.Server<undefined>;
 }
 
 interface StartServeResourcesOptions {
@@ -60,6 +64,7 @@ interface StartServeResourcesOptions {
     port: number;
     storage: AuthStorage;
     store: SqliteAuthCredentialStore;
+    usageApi?: UsageApiSettings;
 }
 
 async function openAuthStorage(mcpOAuth: McpOAuthOwner, authStorageOptions?: AuthStorageOptions): Promise<AuthState> {
@@ -150,14 +155,14 @@ async function startPublicServer({
 }
 
 async function closeResources(
-    server: Bun.Server<undefined> | undefined,
-    broker: AuthBrokerServerHandle | undefined,
-    storage: AuthStorage | undefined,
+    { broker, server, usageServer }: Partial<ServeResources>,
+    storage: AuthStorage,
 ): Promise<void> {
     const state: CleanupState = { failure: undefined, hasFailure: false };
+    await closeResource(usageServer ? () => usageServer.stop(true) : undefined, state);
     await closeResource(server ? () => server.stop(true) : undefined, state);
     await closeResource(broker ? () => broker.close() : undefined, state);
-    await closeResource(storage ? () => storage.close() : undefined, state);
+    await closeResource(() => storage.close(), state);
     if (state.hasFailure) {
         throw state.failure;
     }
@@ -205,27 +210,30 @@ async function startServeResources({
     port,
     storage,
     store,
+    usageApi,
 }: StartServeResourcesOptions): Promise<ServeResources> {
-    let broker: AuthBrokerServerHandle | undefined;
-    let server: Bun.Server<undefined> | undefined;
+    const resources: Partial<ServeResources> = {};
     try {
-        broker = startBroker(storage);
-        server = await startPublicServer({
+        const broker = startBroker(storage);
+        resources.broker = broker;
+        const server = await startPublicServer({
             allowedHostname,
             context: createControlContext({ policy, store, storage }, broker),
             mcpOAuth,
             port,
         });
-        return { broker, server };
+        resources.server = server;
+        resources.usageServer = usageApi && startUsageApi(usageApi, storage);
+        return { ...resources, broker, server };
     } catch (error) {
-        await closeResources(server, broker, storage);
+        await closeResources(resources, storage);
         throw error;
     }
 }
 
 function createClose(resources: ServeResources, storage: AuthStorage): () => Promise<void> {
     let closePromise: Promise<void> | undefined;
-    return () => (closePromise ??= closeResources(resources.server, resources.broker, storage));
+    return () => (closePromise ??= closeResources(resources, storage));
 }
 
 async function watchForShutdown(close: () => Promise<void>): Promise<never> {
@@ -268,14 +276,17 @@ export async function startServe(
         port: settings.port,
         storage,
         store,
+        usageApi: settings.usageApi,
     });
+    const usageUrl = resources.usageServer?.url.origin;
     const url = `http://${LOOPBACK_HOSTNAME}:${resources.server.port}`;
     logger.info("omp-auth-broker listening", {
         auth: "none (network-gated)",
         ui: "/",
         url,
+        ...(usageUrl ? { usageUrl } : {}),
     });
-    return { url, close: createClose(resources, storage) };
+    return { url, usageUrl, close: createClose(resources, storage) };
 }
 
 export async function runServe(flags: ServeFlags): Promise<never> {

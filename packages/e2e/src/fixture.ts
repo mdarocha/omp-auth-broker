@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 
 export interface TestApp {
     baseUrl: string;
+    /** Origin of the usage API, when `settings.usageApi` enables it. */
+    usageUrl?: string;
     mockProvider: MockProviderServer;
     close: () => Promise<void>;
     /** Stop the broker and start it again on the same vault. `baseUrl` changes. */
@@ -98,12 +100,14 @@ export async function startTestApp(options: StartTestAppOptions = {}): Promise<T
         resources.serve = await startServe({ ...options.settings, port: 0 }, options.authStorageOptions);
         const app: TestApp = {
             baseUrl: resources.serve.url,
+            usageUrl: resources.serve.usageUrl,
             close,
             mockProvider,
             restart: async () => {
                 await resources.serve?.close();
                 resources.serve = await startServe({ ...options.settings, port: 0 }, options.authStorageOptions);
                 app.baseUrl = resources.serve.url;
+                app.usageUrl = resources.serve.usageUrl;
             },
         };
         return app;

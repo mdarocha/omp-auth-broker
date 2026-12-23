@@ -4,10 +4,16 @@ import { isRecord } from "./http";
 
 export const DEFAULT_PORT = 8765;
 
+const MCP_OAUTH_OWNERS = ["broker", "client"] as const;
+
+/** Where `mcp_oauth:*` credentials live: in the shared vault, or in each omp client's own `agent.db`. */
+export type McpOAuthOwner = (typeof MCP_OAUTH_OWNERS)[number];
+
 export interface BrokerSettings {
     port: number;
     hostname?: string;
     logJson?: boolean;
+    mcpOAuth?: McpOAuthOwner;
 }
 
 export async function loadSettings(path?: string): Promise<BrokerSettings> {
@@ -39,10 +45,12 @@ function validateSettings(value: Record<string, unknown>): BrokerSettings {
     const port = validatePort(value.port);
     const hostname = validateHostname(value.hostname);
     const logJson = validateLogJson(value.logJson);
+    const mcpOAuth = validateMcpOAuth(value.mcpOAuth);
     return {
         port,
         ...(hostname === undefined ? {} : { hostname }),
         ...(logJson === undefined ? {} : { logJson }),
+        ...(mcpOAuth === undefined ? {} : { mcpOAuth }),
     };
 }
 
@@ -66,4 +74,12 @@ function validateLogJson(logJson: unknown): boolean | undefined {
         throw new Error('Invalid settings key "logJson": expected a boolean');
     }
     return logJson;
+}
+
+function validateMcpOAuth(owner: unknown): McpOAuthOwner | undefined {
+    const match = MCP_OAUTH_OWNERS.find((candidate) => candidate === owner);
+    if (owner !== undefined && match === undefined) {
+        throw new Error('Invalid settings key "mcpOAuth": expected "broker" or "client"');
+    }
+    return match;
 }

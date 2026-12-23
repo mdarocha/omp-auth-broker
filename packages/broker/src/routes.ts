@@ -224,12 +224,13 @@ async function loginCodeRoute(
 }
 
 async function logoutRoute(request: Request, context: ControlContext): Promise<Response> {
-    const submission = await readProviderRequest(request);
+    // API key and `mcp_oauth:*` accounts have ids that are not OAuth login providers.
+    const submission = await readProviderId(request);
     if (submission instanceof Response) {
         return submission;
     }
 
-    await context.store.deleteAuthCredentials(submission.provider, "removed via web ui");
+    await context.store.deleteAuthCredentials(submission.providerId, "removed via web ui");
     await context.storage.credentials.reload();
     return json({ ok: true });
 }

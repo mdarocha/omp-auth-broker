@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import type { AuthStorageOptions } from "@oh-my-pi/pi-ai";
+import type { BrokerSettings } from "../../broker/src/settings";
 import { join } from "node:path";
 import type { MockProviderServer } from "../../broker/src/testing/mock-provider-server";
 import { refreshDirsFromEnv } from "@oh-my-pi/pi-utils";
@@ -80,6 +81,8 @@ function createClose(resources: TestAppResources): () => Promise<void> {
 export interface StartTestAppOptions {
     /** Runs after the mock provider is registered but before the broker starts, to seed the vault DB directly. */
     seed?: () => Promise<void>;
+    /** Broker settings other than the port, which is always ephemeral. */
+    settings?: Omit<BrokerSettings, "port">;
     /** Forwarded to `AuthStorage` for tests that need to seed usage/credential hooks. */
     authStorageOptions?: AuthStorageOptions;
 }
@@ -92,14 +95,14 @@ export async function startTestApp(options: StartTestAppOptions = {}): Promise<T
         if (options.seed) {
             await options.seed();
         }
-        resources.serve = await startServe({ port: 0 }, options.authStorageOptions);
+        resources.serve = await startServe({ ...options.settings, port: 0 }, options.authStorageOptions);
         const app: TestApp = {
             baseUrl: resources.serve.url,
             close,
             mockProvider,
             restart: async () => {
                 await resources.serve?.close();
-                resources.serve = await startServe({ port: 0 }, options.authStorageOptions);
+                resources.serve = await startServe({ ...options.settings, port: 0 }, options.authStorageOptions);
                 app.baseUrl = resources.serve.url;
             },
         };

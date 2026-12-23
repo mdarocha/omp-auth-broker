@@ -49,6 +49,15 @@ in
             default = false;
             description = "Emit single-line JSON logs instead of colorized, source-tagged console output.";
           };
+
+          mcpOAuth = mkOption {
+            type = types.enum [
+              "broker"
+              "client"
+            ];
+            default = "broker";
+            description = "Where omp's MCP OAuth logins are kept: in the shared vault, or in each client's own agent.db.";
+          };
         };
       };
       default = { };

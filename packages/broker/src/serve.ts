@@ -8,9 +8,10 @@ import { json, rejectDisallowedHost } from "./http";
 import { loadProviderPolicy, withProviderPolicy } from "./provider-policy";
 import { runAsAuthBroker, setLogFormat } from "./logging";
 import { buildControlRoutes } from "./routes";
+import { declineMcpUpload } from "./mcp-upload";
 import { refreshBrokerOAuthCredential } from "./mcp-refresh";
 
-import type { BrokerSettings } from "./settings";
+import type { BrokerSettings, McpOAuthOwner } from "./settings";
 import type { ControlContext } from "./control";
 import { loadSettings } from "./settings";
 import { logIncomingRequest } from "./request-log";
@@ -38,6 +39,7 @@ interface AuthState {
 interface PublicServerOptions {
     allowedHostname?: string;
     context: ControlContext;
+    mcpOAuth: McpOAuthOwner;
     port: number;
 }
 
@@ -53,14 +55,15 @@ interface ServeResources {
 
 interface StartServeResourcesOptions {
     allowedHostname?: string;
+    mcpOAuth: McpOAuthOwner;
     policy: ProviderPolicy;
     port: number;
     storage: AuthStorage;
     store: SqliteAuthCredentialStore;
 }
 
-async function openAuthStorage(authStorageOptions?: AuthStorageOptions): Promise<AuthState> {
-    const policy = await loadProviderPolicy();
+async function openAuthStorage(mcpOAuth: McpOAuthOwner, authStorageOptions?: AuthStorageOptions): Promise<AuthState> {
+    const policy = await loadProviderPolicy(mcpOAuth);
     const store = await openLocalAuthCredentialStore();
     // `authStorageOptions` can override any of these defaults (e.g. the e2e screenshot suite overrides `usageProviderResolver`).
     // The mcp_oauth:* refresh override must stay the default: the headless broker never loads the MCP manager that would otherwise provide it.
@@ -84,12 +87,17 @@ async function openAuthStorage(authStorageOptions?: AuthStorageOptions): Promise
 async function startPublicServer({
     allowedHostname,
     context,
+    mcpOAuth,
     port,
 }: PublicServerOptions): Promise<Bun.Server<undefined>> {
     const controlRoutes = buildControlRoutes(context);
     const routeHandler = <RequestType extends Request>(
         handler: (request: RequestType) => Response | Promise<Response>,
     ) => withRequestLogging(withHostCheck(handler, allowedHostname));
+    const brokerHandler = async (request: Request): Promise<Response> => {
+        const declined = mcpOAuth === "client" ? await declineMcpUpload(request) : undefined;
+        return declined ?? proxyToBroker(request, context.brokerBase);
+    };
     return Bun.serve({
         hostname: LOOPBACK_HOSTNAME,
         port,
@@ -128,8 +136,8 @@ async function startPublicServer({
             "/api/version": {
                 GET: routeHandler(controlRoutes["/api/version"].GET),
             },
-            "/v1": routeHandler((request: Request) => proxyToBroker(request, context.brokerBase)),
-            "/v1/*": routeHandler((request: Request) => proxyToBroker(request, context.brokerBase)),
+            "/v1": routeHandler(brokerHandler),
+            "/v1/*": routeHandler(brokerHandler),
         },
         fetch: routeHandler(dispatch),
         error(error) {
@@ -192,6 +200,7 @@ function createControlContext({ policy, store, storage }: AuthState, broker: Aut
 
 async function startServeResources({
     allowedHostname,
+    mcpOAuth,
     policy,
     port,
     storage,
@@ -204,6 +213,7 @@ async function startServeResources({
         server = await startPublicServer({
             allowedHostname,
             context: createControlContext({ policy, store, storage }, broker),
+            mcpOAuth,
             port,
         });
         return { broker, server };
@@ -249,9 +259,11 @@ export async function startServe(
     settings: BrokerSettings,
     authStorageOptions?: AuthStorageOptions,
 ): Promise<ServeHandle> {
-    const { policy, store, storage } = await openAuthStorage(authStorageOptions);
+    const { mcpOAuth = "broker" } = settings;
+    const { policy, store, storage } = await openAuthStorage(mcpOAuth, authStorageOptions);
     const resources = await startServeResources({
         allowedHostname: settings.hostname,
+        mcpOAuth,
         policy,
         port: settings.port,
         storage,

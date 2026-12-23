@@ -59,10 +59,17 @@ omp-auth-broker token
 Settings file keys:
 
 ```json
-{ "port": 8765, "hostname": "broker.your-tailnet.ts.net" }
+{ "port": 8765, "hostname": "broker.your-tailnet.ts.net", "mcpOAuth": "broker" }
 ```
 
 `hostname` is the external name allowed in the `Host` header. Loopback names are always allowed; anything else is refused with `421`. This blocks DNS rebinding, where a hostname an attacker controls resolves to your bind address so their page becomes same-origin. It is not authentication.
+
+`mcpOAuth` decides where omp keeps `/mcp login` credentials when it uses this broker:
+
+- `"broker"` (default) stores them in the shared vault. Every client can use the login, and the broker refreshes it. Clients also receive the MCP client secret, if there is one.
+- `"client"` leaves them in the `agent.db` of the machine that logged in, while provider credentials stay on the broker. MCP credentials already in the vault are hidden, not deleted. Log in again with `/mcp login` on each machine.
+
+With `"client"`, `omp auth-broker migrate --include-oauth` still prints `uploaded` for MCP credentials, although the broker does not store them.
 
 `token` exists because some omp clients insist on setting a token. This broker does not validate it.
 
@@ -117,6 +124,6 @@ services.omp-auth-broker = {
 };
 ```
 
-`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so keys beyond `port` and `hostname` pass through. `settings.port` defaults to `8765` and `settings.hostname` defaults to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service always binds to `127.0.0.1` and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
+`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null` and `settings.mcpOAuth` to `"broker"`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service always binds to `127.0.0.1` and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
 
 For a full walkthrough — provisioning the host, configuring Tailscale with a scoped ACL policy, exposing the broker as a Tailscale Service, and pointing `omp` installs elsewhere at it — see [`docs/getting-started.md`](docs/getting-started.md).

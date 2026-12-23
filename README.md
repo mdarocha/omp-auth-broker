@@ -73,8 +73,6 @@ With `"client"`, `omp auth-broker migrate --include-oauth` still prints `uploade
 
 `usageApi` enables a read-only usage API on the LAN, described below. It is off by default.
 
-`openRouter` adds the budgets of all your OpenRouter workspaces to the usage data, described below.
-
 `token` exists because some omp clients insist on setting a token. This broker does not validate it.
 
 ## Usage on the LAN and in Home Assistant
@@ -85,7 +83,7 @@ A device outside the tailnet can read quota usage from a second listener that se
 { "usageApi": { "address": "192.168.1.1", "port": 8766 } }
 ```
 
-`address` must be a private or loopback IP address of the host. Wildcard and public addresses are refused. `port` defaults to `8766`. Open the port in the host's firewall yourself, on the LAN interface only. There is no authentication: every device on the LAN can read this response. It has no credentials, account names or client host names. With OpenRouter connected, it does contain workspace names, key names, balances and budgets.
+`address` must be a private or loopback IP address of the host. Wildcard and public addresses are refused. `port` defaults to `8766`. Open the port in the host's firewall yourself, on the LAN interface only. There is no authentication: every device on the LAN can read this response. It has no credentials, account names or client host names.
 
 ```json
 {
@@ -152,31 +150,24 @@ rest:
             unique_id: omp_openrouter_credits
             unit_of_measurement: USD
             value_template: >
-                {{ (value_json.limits | selectattr('provider', 'eq', 'openrouter')
+                {{ (value_json.limits | selectattr('account', 'eq', 'b81e44d2')
                     | selectattr('label', 'eq', 'Credits') | first).remaining }}
-          - name: OpenRouter Research budget left
-            unique_id: omp_openrouter_research_monthly_left
+          - name: OpenRouter monthly workspace budget left
+            unique_id: omp_openrouter_workspace_monthly_left
             unit_of_measurement: USD
             value_template: >
-                {{ (value_json.limits | selectattr('label', 'eq', 'Workspace budget (Research)')
+                {{ (value_json.limits | selectattr('account', 'eq', 'b81e44d2')
+                    | selectattr('label', 'eq', 'Workspace budget')
                     | selectattr('window', 'eq', 'monthly') | first).remaining }}
 ```
 
-### OpenRouter budgets
+### OpenRouter accounts and workspaces
 
-A connected OpenRouter key reports the account's remaining credits and every budget enforced on that key: its own limit, its workspace's budgets, and member or key budgets from guardrails. You can connect several keys. The UI and omp's `/usage` show the same data.
+An OpenRouter key belongs to one workspace. Add one key for each account or workspace you want to follow: choose OpenRouter under Add provider and paste the key. omp clients can use every key you add.
 
-To see all workspaces, create a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys) with organization scope and **Read only** access, and put it in a file only the broker can read:
+Each key reports the remaining credits of its account and every budget enforced on it: `Workspace budget`, `Key limit`, and the member and key budgets set by guardrails. Keys of one account report the same credits. In an organization, only keys created by an admin can read credits.
 
-```json
-{ "openRouter": { "managementKeyFile": "/run/secrets/openrouter-management-key" } }
-```
-
-This adds the budgets of each workspace and the limit of each active key. The management key must belong to the same account as a connected key. The broker keeps it out of the vault, because clients can read the vault. Restart the broker after changing the file. In the NixOS module the setting is `settings.openRouter.managementKeyFile`, and systemd passes the file to the service.
-
-- OpenRouter lists workspace budgets without their spend. The broker uses the exact number for the workspaces of connected keys, and adds up the spend of the listed keys for the others. Spend of deleted keys is missing from that sum.
-- Guardrail budgets are shown only for connected keys.
-- Without a management key, workspaces appear under the first 8 characters of their ID.
+The UI names each key by its first and last characters, as OpenRouter does. `GET /usage` has only the `account` hash. It stays the same for a key, so compare the amounts once to see which hash is which.
 
 ## Development
 
@@ -229,6 +220,6 @@ services.omp-auth-broker = {
 };
 ```
 
-`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null`, `settings.mcpOAuth` to `"broker"`, and `settings.usageApi` and `settings.openRouter` to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service binds to `127.0.0.1`, plus the `settings.usageApi` address if set, and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
+`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null`, `settings.mcpOAuth` to `"broker"` and `settings.usageApi` to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service binds to `127.0.0.1`, plus the `settings.usageApi` address if set, and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
 
 For a full walkthrough — provisioning the host, configuring Tailscale with a scoped ACL policy, exposing the broker as a Tailscale Service, and pointing `omp` installs elsewhere at it — see [`docs/getting-started.md`](docs/getting-started.md).

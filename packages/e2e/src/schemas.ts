@@ -90,6 +90,7 @@ export const providerSchema = z
         id: z.string(),
         name: z.string(),
         pasteCode: z.boolean(),
+        pasteKey: z.boolean(),
     })
     .passthrough();
 

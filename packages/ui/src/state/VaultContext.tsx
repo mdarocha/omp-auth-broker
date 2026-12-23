@@ -1,4 +1,4 @@
-import type { AsyncState, Provider, Snapshot, Usage } from "../api/types";
+import type { AsyncState, Credential, Provider, Snapshot, Usage } from "../api/types";
 import {
     disableProvider,
     enableProvider,
@@ -7,9 +7,10 @@ import {
     getProviders,
     getSnapshot,
     getUsage,
-    logout,
+    removeAccount as requestRemoval,
 } from "../api/client";
 import { useCallback, useContext, useEffect, useMemo, useState } from "preact/hooks";
+import { accountName } from "../lib/account";
 import type { ComponentChildren } from "preact";
 import { createContext } from "preact";
 
@@ -22,7 +23,7 @@ interface VaultContextValue {
     reloadUsage: () => void;
     refreshVault: () => void;
     disabledProviders: AsyncState<string[]>;
-    removeProvider: (provider: string) => Promise<void>;
+    removeAccount: (account: Credential) => Promise<void>;
     setProviderDisabled: (provider: string, disabled: boolean) => Promise<void>;
     /** Provider whose change is being saved. */
     changing: string | null;
@@ -107,10 +108,11 @@ export function VaultProvider({ children }: { children: ComponentChildren }) {
         [reloadDisabledProviders, reloadSnapshot, reloadUsage],
     );
 
-    const removeProvider = useCallback(
-        async (provider: string) => {
-            if (globalThis.confirm(`Remove all ${provider} credentials from the shared vault?`)) {
-                await changeProvider(provider, () => logout(provider));
+    const removeAccount = useCallback(
+        async (account: Credential) => {
+            const { provider } = account;
+            if (globalThis.confirm(`Remove ${provider} account ${accountName(account)} from the shared vault?`)) {
+                await changeProvider(provider, () => requestRemoval(account));
             }
         },
         [changeProvider],
@@ -132,7 +134,7 @@ export function VaultProvider({ children }: { children: ComponentChildren }) {
             reloadUsage,
             refreshVault,
             disabledProviders,
-            removeProvider,
+            removeAccount,
             setProviderDisabled,
             changing,
             changeError,
@@ -146,7 +148,7 @@ export function VaultProvider({ children }: { children: ComponentChildren }) {
             reloadUsage,
             refreshVault,
             disabledProviders,
-            removeProvider,
+            removeAccount,
             setProviderDisabled,
             changing,
             changeError,

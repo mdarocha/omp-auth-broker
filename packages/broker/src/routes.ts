@@ -6,6 +6,7 @@ import {
     buildLoginController,
     createLoginSession,
     createStartSignal,
+    PASTE_KEY_LOGIN_PROVIDERS,
     resolveLoginCode,
     runLoginFlow,
 } from "./login-session";
@@ -14,6 +15,8 @@ import { isRecord, json, readJsonBody } from "./http";
 import type { LoginSession, LoginStartResult } from "./login-session";
 import type { ControlContext } from "./control";
 import { getBuildCommit } from "./build-info";
+
+const REMOVED_CAUSE = "removed via web ui";
 
 export function buildControlRoutes(context: ControlContext) {
     return {
@@ -63,6 +66,7 @@ function providersRoute(): Response {
             id: provider.id,
             name: provider.name,
             pasteCode: PASTE_CODE_LOGIN_PROVIDERS.has(provider.id),
+            pasteKey: PASTE_KEY_LOGIN_PROVIDERS.has(provider.id),
             riskWarning: loginRiskWarning(provider.id),
         })),
     );
@@ -223,6 +227,17 @@ async function loginCodeRoute(
     return json({ ok: true });
 }
 
+/** Removes the account with the submitted id, or every account of the provider without one. */
+async function removeAccounts({ store }: ControlContext, { body, providerId }: ProviderSubmission): Promise<boolean> {
+    if (body.id === undefined) {
+        await store.deleteAuthCredentials(providerId, REMOVED_CAUSE);
+        return true;
+    }
+
+    const account = store.listAuthCredentials(providerId).find(({ id }) => id === body.id);
+    return account !== undefined && store.deleteAuthCredential(account.id, REMOVED_CAUSE);
+}
+
 async function logoutRoute(request: Request, context: ControlContext): Promise<Response> {
     // API key and `mcp_oauth:*` accounts have ids that are not OAuth login providers.
     const submission = await readProviderId(request);
@@ -230,7 +245,9 @@ async function logoutRoute(request: Request, context: ControlContext): Promise<R
         return submission;
     }
 
-    await context.store.deleteAuthCredentials(submission.providerId, "removed via web ui");
+    if (!(await removeAccounts(context, submission))) {
+        return json({ error: "Account not found" }, 404);
+    }
     await context.storage.credentials.reload();
     return json({ ok: true });
 }
@@ -240,9 +257,12 @@ interface ProviderRequest {
     provider: OAuthProviderId;
 }
 
-async function readProviderId(
-    request: Request,
-): Promise<{ body: Record<string, unknown>; providerId: string } | Response> {
+interface ProviderSubmission {
+    body: Record<string, unknown>;
+    providerId: string;
+}
+
+async function readProviderId(request: Request): Promise<ProviderSubmission | Response> {
     const body = await readJsonBody(request);
     if (body instanceof Response) {
         return body;

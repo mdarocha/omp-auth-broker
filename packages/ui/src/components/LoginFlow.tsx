@@ -7,6 +7,8 @@ export function LoginFlow() {
         return null;
     }
 
+    const pasted = login.provider.pasteKey ? "API key" : "Authorization code";
+
     return (
         <aside className={`login-flow login-flow--${login.state}`} aria-labelledby="login-heading">
             <div className="login-flow__head">
@@ -34,10 +36,11 @@ export function LoginFlow() {
                     <output className="notice">Waiting for {login.provider.name}… Keep this page open.</output>
                     {login.needsCode && (
                         <form className="code-form" onSubmit={onSubmitCode}>
-                            <label htmlFor="authorization-code">Authorization code</label>
+                            <label htmlFor="authorization-code">{pasted}</label>
                             <p className="notice">
-                                The authorization redirect cannot reach this broker. After authorizing, copy the code or
-                                the full redirect URL and paste it here.
+                                {login.provider.pasteKey
+                                    ? "Paste an API key, or authorize in a browser on the broker's machine. Add one key for each account or workspace."
+                                    : "The authorization redirect cannot reach this broker. After authorizing, copy the code or the full redirect URL and paste it here."}
                             </p>
                             <div className="code-form__controls">
                                 <input
@@ -54,12 +57,12 @@ export function LoginFlow() {
                                     type="submit"
                                     disabled={codeBusy || !code.trim()}
                                 >
-                                    {codeBusy ? "Sending…" : "Send code"}
+                                    {codeBusy ? "Sending…" : `Send ${login.provider.pasteKey ? "key" : "code"}`}
                                 </button>
                             </div>
                             {codeError && (
                                 <p className="notice notice--error" role="alert">
-                                    Code was not accepted: {codeError}
+                                    {pasted} was not accepted: {codeError}
                                 </p>
                             )}
                         </form>

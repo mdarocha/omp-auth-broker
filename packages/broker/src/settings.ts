@@ -26,17 +26,11 @@ export interface UsageApiSettings {
     port: number;
 }
 
-export interface OpenRouterSettings {
-    /** File holding a management key. It is never stored in the vault, which clients can read. */
-    managementKeyFile: string;
-}
-
 export interface BrokerSettings {
     port: number;
     hostname?: string;
     logJson?: boolean;
     mcpOAuth?: McpOAuthOwner;
-    openRouter?: OpenRouterSettings;
     usageApi?: UsageApiSettings;
 }
 
@@ -70,14 +64,12 @@ function validateSettings(value: Record<string, unknown>): BrokerSettings {
     const hostname = validateHostname(value.hostname);
     const logJson = validateLogJson(value.logJson);
     const mcpOAuth = validateMcpOAuth(value.mcpOAuth);
-    const openRouter = validateOpenRouter(value.openRouter);
     const usageApi = validateUsageApi(value.usageApi);
     return {
         port,
         ...(hostname === undefined ? {} : { hostname }),
         ...(logJson === undefined ? {} : { logJson }),
         ...(mcpOAuth === undefined ? {} : { mcpOAuth }),
-        ...(openRouter === undefined ? {} : { openRouter }),
         ...(usageApi === undefined ? {} : { usageApi }),
     };
 }
@@ -110,30 +102,6 @@ function validateMcpOAuth(owner: unknown): McpOAuthOwner | undefined {
         throw new Error('Invalid settings key "mcpOAuth": expected "broker" or "client"');
     }
     return match;
-}
-
-function validateOpenRouter(openRouter: unknown): OpenRouterSettings | undefined {
-    if (openRouter === undefined) {
-        return undefined;
-    }
-    if (!isRecord(openRouter) || typeof openRouter.managementKeyFile !== "string" || !openRouter.managementKeyFile) {
-        throw new Error('Invalid settings key "openRouter": expected an object with a "managementKeyFile" path');
-    }
-    return { managementKeyFile: openRouter.managementKeyFile };
-}
-
-/** The OpenRouter management key, or `undefined` when none is configured. */
-export async function readManagementKey(openRouter?: OpenRouterSettings): Promise<string | undefined> {
-    if (!openRouter) {
-        return undefined;
-    }
-
-    const contents = await readFile(openRouter.managementKeyFile, "utf8");
-    const key = contents.trim();
-    if (!key) {
-        throw new Error(`The OpenRouter management key file ${JSON.stringify(openRouter.managementKeyFile)} is empty`);
-    }
-    return key;
 }
 
 function validateUsageApi(usageApi: unknown): UsageApiSettings | undefined {

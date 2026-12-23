@@ -5,6 +5,7 @@ export const providerSchema = z
         id: z.string(),
         name: z.string(),
         pasteCode: z.boolean(),
+        pasteKey: z.boolean(),
         riskWarning: z.string().optional(),
     })
     .passthrough();
@@ -21,6 +22,7 @@ export const credentialDetailSchema = z
         disabled: z.boolean().optional(),
         email: z.string().optional(),
         expires: z.number().optional(),
+        key: z.string().optional(),
         orgName: z.string().optional(),
         type: z.string(),
     })

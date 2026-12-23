@@ -76,6 +76,7 @@ test.serial(
                 id: mockProviderId,
                 name: "Mock Provider",
                 pasteCode: false,
+                pasteKey: false,
             });
 
             await requestJson(client.get("api/usage"), apiUsageSchema);

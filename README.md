@@ -54,7 +54,7 @@ omp-auth-broker serve --settings=/etc/omp-auth-broker/settings.json
 omp-auth-broker token
 ```
 
-`serve` starts the broker on `127.0.0.1`, port `8765` by default. The listen address is always loopback and cannot be changed; `--settings=<path>` reads a JSON settings file that sets the port and the allowed external hostname. Reach the broker from other machines through Tailscale or another gateway that restricts who can connect, never by binding a public interface.
+`serve` starts the broker on `127.0.0.1`, port `8765` by default. That address cannot be changed; `--settings=<path>` reads a JSON settings file that sets the options below. Reach the broker from other machines through Tailscale or another gateway that restricts who can connect, never by binding a public interface.
 
 Settings file keys:
 
@@ -71,7 +71,65 @@ Settings file keys:
 
 With `"client"`, `omp auth-broker migrate --include-oauth` still prints `uploaded` for MCP credentials, although the broker does not store them.
 
+`usageApi` enables a read-only usage API on the LAN, described below. It is off by default.
+
 `token` exists because some omp clients insist on setting a token. This broker does not validate it.
+
+## Usage on the LAN and in Home Assistant
+
+A device outside the tailnet can read quota usage from a second listener that serves only `GET /usage`. The UI, `/api/*` and `/v1/*` stay on `127.0.0.1`.
+
+```json
+{ "usageApi": { "address": "192.168.1.1", "port": 8766 } }
+```
+
+`address` must be a private or loopback IP address of the host. Wildcard and public addresses are refused. `port` defaults to `8766`. Open the port in the host's firewall yourself, on the LAN interface only. There is no authentication: every device on the LAN can read this response. It has no credentials, account names or client host names.
+
+```json
+{
+    "generatedAt": "2026-01-05T09:00:00.000Z",
+    "last30Days": { "anthropic": { "costUsd": 6.42, "requests": 128, "tokens": 806900 } },
+    "limits": [
+        {
+            "account": "3f9a1c07",
+            "label": "5 Hour Limit",
+            "provider": "anthropic",
+            "resetsAt": "2026-01-05T12:00:00.000Z",
+            "status": "ok",
+            "usedPercent": 62,
+            "window": "5h"
+        }
+    ]
+}
+```
+
+`account` is a hash that tells several accounts of one provider apart. `usedPercent`, `resetsAt` and `window` are `null` when the provider does not report them. Limits are cached for 5 minutes, so polling more often gains nothing.
+
+In Home Assistant, read it with the [RESTful integration](https://www.home-assistant.io/integrations/rest/). Check `/usage` for the provider and window names of your accounts:
+
+```yaml
+rest:
+    - resource: http://192.168.1.1:8766/usage
+      scan_interval: 300
+      sensor:
+          - name: Claude 5 hour usage
+            unique_id: omp_anthropic_5h_used
+            unit_of_measurement: "%"
+            state_class: measurement
+            value_template: >
+                {{ (value_json.limits | selectattr('provider', 'eq', 'anthropic')
+                    | selectattr('window', 'eq', '5h') | first).usedPercent }}
+          - name: Claude 5 hour reset
+            unique_id: omp_anthropic_5h_reset
+            device_class: timestamp
+            value_template: >
+                {{ (value_json.limits | selectattr('provider', 'eq', 'anthropic')
+                    | selectattr('window', 'eq', '5h') | first).resetsAt }}
+          - name: Claude cost, 30 days
+            unique_id: omp_anthropic_cost_30d
+            unit_of_measurement: USD
+            value_template: "{{ value_json.last30Days.anthropic.costUsd | round(2) }}"
+```
 
 ## Development
 
@@ -124,6 +182,6 @@ services.omp-auth-broker = {
 };
 ```
 
-`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null` and `settings.mcpOAuth` to `"broker"`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service always binds to `127.0.0.1` and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
+`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null`, `settings.mcpOAuth` to `"broker"` and `settings.usageApi` to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service binds to `127.0.0.1`, plus the `settings.usageApi` address if set, and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
 
 For a full walkthrough — provisioning the host, configuring Tailscale with a scoped ACL policy, exposing the broker as a Tailscale Service, and pointing `omp` installs elsewhere at it — see [`docs/getting-started.md`](docs/getting-started.md).

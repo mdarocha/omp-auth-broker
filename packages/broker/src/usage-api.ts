@@ -1,0 +1,100 @@
+import { errorMessage, json, rejectDisallowedHost } from "./http";
+import type { AuthStorage } from "@oh-my-pi/pi-ai";
+import { createHash } from "node:crypto";
+import { logger } from "@oh-my-pi/pi-utils";
+import { logIncomingRequest } from "./request-log";
+import { resolveUsedFraction } from "@oh-my-pi/pi-ai/usage";
+import type { UsageApiSettings } from "./settings";
+import type { UsageReport } from "@oh-my-pi/pi-ai/usage";
+
+const CLIENT_USAGE_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ACCOUNT_KEY_LENGTH = 8;
+
+function toIsoTime(epochMs: number | undefined): string | null {
+    return epochMs === undefined ? null : new Date(epochMs).toISOString();
+}
+
+/** Tells accounts of one provider apart without naming them. Stable across restarts. */
+function accountKey({ metadata = {}, provider }: UsageReport): string {
+    const identity = [metadata.email, metadata.accountId, metadata.orgId, metadata.orgName].find(
+        (value) => typeof value === "string" && value !== "",
+    );
+    return createHash("sha256")
+        .update(JSON.stringify([provider, identity ?? null]))
+        .digest("hex")
+        .slice(0, ACCOUNT_KEY_LENGTH);
+}
+
+function describeLimits(report: UsageReport) {
+    const account = accountKey(report);
+    return report.limits.map((limit) => {
+        const fraction = resolveUsedFraction(limit);
+        return {
+            account,
+            label: limit.label,
+            provider: report.provider,
+            resetsAt: toIsoTime(limit.window?.resetsAt),
+            status: limit.status ?? "unknown",
+            usedPercent: fraction === undefined ? null : Math.round(fraction * 1000) / 10,
+            window: limit.window?.id ?? null,
+        };
+    });
+}
+
+function summarizeClients(storage: AuthStorage) {
+    const totals = new Map<string, { costUsd: number; requests: number; tokens: number }>();
+    const { clients } = storage.usage.clientSummary(Date.now() - CLIENT_USAGE_DAYS * DAY_MS);
+    for (const usage of clients.flatMap(({ providers }) => providers)) {
+        const total = totals.get(usage.provider) ?? { costUsd: 0, requests: 0, tokens: 0 };
+        total.costUsd += usage.costUsd;
+        total.requests += usage.requests;
+        total.tokens += usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+        totals.set(usage.provider, total);
+    }
+    return Object.fromEntries(totals);
+}
+
+async function usageResponse(request: Request, storage: AuthStorage): Promise<Response> {
+    const reports = (await storage.usage.reports({ background: true, signal: request.signal })) ?? [];
+    return json({
+        generatedAt: toIsoTime(Date.now()),
+        last30Days: summarizeClients(storage),
+        limits: reports.flatMap(describeLimits),
+    });
+}
+
+async function respond(request: Request, storage: AuthStorage): Promise<Response> {
+    if (new URL(request.url).pathname !== "/usage") {
+        return json({ error: "Not found" }, 404);
+    }
+    if (request.method !== "GET") {
+        return json({ error: "Method not allowed" }, 405);
+    }
+
+    try {
+        return await usageResponse(request, storage);
+    } catch (error) {
+        logger.warn("usage API could not read usage", { error: errorMessage(error) });
+        return json({ error: "Usage data is unavailable" }, 502);
+    }
+}
+
+/**
+ * Serve `GET /usage`, and nothing else, on a private LAN address.
+ * The body names providers and quotas only: no credentials, account names, or client host names.
+ */
+export function startUsageApi({ address, port }: UsageApiSettings, storage: AuthStorage): Bun.Server<undefined> {
+    return Bun.serve({
+        hostname: address,
+        port,
+        fetch: async (request) => {
+            const startedAt = performance.now();
+            // Without the Host check, DNS rebinding would let a web page read this through a LAN browser.
+            const response = rejectDisallowedHost(request, address) ?? (await respond(request, storage));
+            const path = new URL(request.url).pathname;
+            logIncomingRequest({ method: request.method, path, startedAt, status: response.status });
+            return response;
+        },
+    });
+}

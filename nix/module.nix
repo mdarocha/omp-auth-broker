@@ -16,6 +16,7 @@ let
     ;
   noAuthenticationWarning = "The broker provides no application authentication; expose it only through trusted network controls.";
   settingsFormat = pkgs.formats.json { };
+  usesLan = cfg.settings.usageApi != null;
   stateDirName = lib.removePrefix "/var/lib/" cfg.dataDir;
 in
 {
@@ -58,6 +59,28 @@ in
             default = "broker";
             description = "Where omp's MCP OAuth logins are kept: in the shared vault, or in each client's own agent.db.";
           };
+
+          usageApi = mkOption {
+            type = types.nullOr (
+              types.submodule {
+                options = {
+                  address = mkOption {
+                    type = types.str;
+                    example = "192.168.1.1";
+                    description = "Private IP address of this host to serve on. Wildcard and public addresses are refused.";
+                  };
+
+                  port = mkOption {
+                    type = types.port;
+                    default = 8766;
+                    description = "TCP port of the usage API. The module does not open it in the firewall.";
+                  };
+                };
+              }
+            );
+            default = null;
+            description = "Serve GET /usage, a read-only quota summary without credentials or account names, on a LAN address. Anyone who can reach the address can read it.";
+          };
         };
       };
       default = { };
@@ -81,7 +104,8 @@ in
 
     systemd.services.omp-auth-broker = {
       description = "OMP authentication broker. ${noAuthenticationWarning}";
-      after = [ "network.target" ];
+      after = [ "network.target" ] ++ lib.optional usesLan "network-online.target";
+      wants = lib.optional usesLan "network-online.target";
       wantedBy = [ "multi-user.target" ];
       environment.PI_CONFIG_DIR = cfg.dataDir;
       serviceConfig = {
@@ -90,13 +114,15 @@ in
           "serve"
           "--settings"
           (settingsFormat.generate "omp-auth-broker-settings.json" (
-            lib.removeAttrs cfg.settings (lib.optional (cfg.settings.hostname == null) "hostname")
+            lib.filterAttrs (_: value: value != null) cfg.settings
           ))
         ];
         DynamicUser = true;
         StateDirectory = stateDirName;
         StateDirectoryMode = "0750";
         Restart = "on-failure";
+        # The LAN address can appear after network-online.target; the default 100ms delay would hit the start limit first.
+        RestartSec = mkIf usesLan "5s";
         NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectSystem = "strict";

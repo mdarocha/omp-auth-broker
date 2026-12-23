@@ -73,6 +73,8 @@ With `"client"`, `omp auth-broker migrate --include-oauth` still prints `uploade
 
 `usageApi` enables a read-only usage API on the LAN, described below. It is off by default.
 
+`openRouter` adds the budgets of all your OpenRouter workspaces to the usage data, described below.
+
 `token` exists because some omp clients insist on setting a token. This broker does not validate it.
 
 ## Usage on the LAN and in Home Assistant
@@ -83,7 +85,7 @@ A device outside the tailnet can read quota usage from a second listener that se
 { "usageApi": { "address": "192.168.1.1", "port": 8766 } }
 ```
 
-`address` must be a private or loopback IP address of the host. Wildcard and public addresses are refused. `port` defaults to `8766`. Open the port in the host's firewall yourself, on the LAN interface only. There is no authentication: every device on the LAN can read this response. It has no credentials, account names or client host names.
+`address` must be a private or loopback IP address of the host. Wildcard and public addresses are refused. `port` defaults to `8766`. Open the port in the host's firewall yourself, on the LAN interface only. There is no authentication: every device on the LAN can read this response. It has no credentials, account names or client host names. With OpenRouter connected, it does contain workspace names, key names, balances and budgets.
 
 ```json
 {
@@ -92,18 +94,35 @@ A device outside the tailnet can read quota usage from a second listener that se
     "limits": [
         {
             "account": "3f9a1c07",
-            "label": "5 Hour Limit",
+            "label": "Claude 5 Hour",
+            "limit": 100,
             "provider": "anthropic",
+            "remaining": 38,
             "resetsAt": "2026-01-05T12:00:00.000Z",
             "status": "ok",
+            "unit": "percent",
+            "used": 62,
             "usedPercent": 62,
             "window": "5h"
+        },
+        {
+            "account": "b81e44d2",
+            "label": "Credits",
+            "limit": null,
+            "provider": "openrouter",
+            "remaining": 12.5,
+            "resetsAt": null,
+            "status": "ok",
+            "unit": "usd",
+            "used": null,
+            "usedPercent": null,
+            "window": null
         }
     ]
 }
 ```
 
-`account` is a hash that tells several accounts of one provider apart. `usedPercent`, `resetsAt` and `window` are `null` when the provider does not report them. Limits are cached for 5 minutes, so polling more often gains nothing.
+`account` is a hash that tells several accounts of one provider apart. `used`, `limit` and `remaining` are in `unit`. Values the provider does not report are `null`. Limits are cached for 5 minutes, so polling more often gains nothing.
 
 In Home Assistant, read it with the [RESTful integration](https://www.home-assistant.io/integrations/rest/). Check `/usage` for the provider and window names of your accounts:
 
@@ -129,7 +148,35 @@ rest:
             unique_id: omp_anthropic_cost_30d
             unit_of_measurement: USD
             value_template: "{{ value_json.last30Days.anthropic.costUsd | round(2) }}"
+          - name: OpenRouter credits
+            unique_id: omp_openrouter_credits
+            unit_of_measurement: USD
+            value_template: >
+                {{ (value_json.limits | selectattr('provider', 'eq', 'openrouter')
+                    | selectattr('label', 'eq', 'Credits') | first).remaining }}
+          - name: OpenRouter Research budget left
+            unique_id: omp_openrouter_research_monthly_left
+            unit_of_measurement: USD
+            value_template: >
+                {{ (value_json.limits | selectattr('label', 'eq', 'Workspace budget (Research)')
+                    | selectattr('window', 'eq', 'monthly') | first).remaining }}
 ```
+
+### OpenRouter budgets
+
+A connected OpenRouter key reports the account's remaining credits and every budget enforced on that key: its own limit, its workspace's budgets, and member or key budgets from guardrails. You can connect several keys. The UI and omp's `/usage` show the same data.
+
+To see all workspaces, create a [management key](https://openrouter.ai/docs/guides/overview/auth/management-api-keys) with organization scope and **Read only** access, and put it in a file only the broker can read:
+
+```json
+{ "openRouter": { "managementKeyFile": "/run/secrets/openrouter-management-key" } }
+```
+
+This adds the budgets of each workspace and the limit of each active key. The management key must belong to the same account as a connected key. The broker keeps it out of the vault, because clients can read the vault. Restart the broker after changing the file. In the NixOS module the setting is `settings.openRouter.managementKeyFile`, and systemd passes the file to the service.
+
+- OpenRouter lists workspace budgets without their spend. The broker uses the exact number for the workspaces of connected keys, and adds up the spend of the listed keys for the others. Spend of deleted keys is missing from that sum.
+- Guardrail budgets are shown only for connected keys.
+- Without a management key, workspaces appear under the first 8 characters of their ID.
 
 ## Development
 
@@ -182,6 +229,6 @@ services.omp-auth-broker = {
 };
 ```
 
-`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null`, `settings.mcpOAuth` to `"broker"` and `settings.usageApi` to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service binds to `127.0.0.1`, plus the `settings.usageApi` address if set, and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
+`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null`, `settings.mcpOAuth` to `"broker"`, and `settings.usageApi` and `settings.openRouter` to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service binds to `127.0.0.1`, plus the `settings.usageApi` address if set, and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
 
 For a full walkthrough — provisioning the host, configuring Tailscale with a scoped ACL policy, exposing the broker as a Tailscale Service, and pointing `omp` installs elsewhere at it — see [`docs/getting-started.md`](docs/getting-started.md).

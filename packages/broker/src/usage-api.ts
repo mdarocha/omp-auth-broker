@@ -26,6 +26,11 @@ function accountKey({ metadata = {}, provider }: UsageReport): string {
         .slice(0, ACCOUNT_KEY_LENGTH);
 }
 
+/** Drops the binary fraction noise of summed dollar amounts. */
+function roundAmount(amount: number | undefined): number | null {
+    return amount === undefined ? null : Math.round(amount * 10_000) / 10_000;
+}
+
 function describeLimits(report: UsageReport) {
     const account = accountKey(report);
     return report.limits.map((limit) => {
@@ -33,9 +38,13 @@ function describeLimits(report: UsageReport) {
         return {
             account,
             label: limit.label,
+            limit: roundAmount(limit.amount.limit),
             provider: report.provider,
+            remaining: roundAmount(limit.amount.remaining),
             resetsAt: toIsoTime(limit.window?.resetsAt),
             status: limit.status ?? "unknown",
+            unit: limit.amount.unit,
+            used: roundAmount(limit.amount.used),
             usedPercent: fraction === undefined ? null : Math.round(fraction * 1000) / 10,
             window: limit.window?.id ?? null,
         };

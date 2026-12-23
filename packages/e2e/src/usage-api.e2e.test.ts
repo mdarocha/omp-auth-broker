@@ -98,9 +98,13 @@ test("summarizes limits without credentials or identities", async () => {
     expect(limits[0]).toEqual({
         account: expect.stringMatching(/^[0-9a-f]{8}$/),
         label: "5 Hour Limit",
+        limit: 300,
         provider: PROVIDER,
+        remaining: null,
         resetsAt: "2100-01-01T00:00:00.000Z",
         status: "ok",
+        unit: "tokens",
+        used: 100,
         usedPercent: 33.3,
         window: "5h",
     });

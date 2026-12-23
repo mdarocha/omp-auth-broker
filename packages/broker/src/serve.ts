@@ -6,6 +6,8 @@ import { AuthStorage } from "@oh-my-pi/pi-ai";
 
 import { json, rejectDisallowedHost } from "./http";
 import { loadProviderPolicy, withProviderPolicy } from "./provider-policy";
+import { loadSettings, readManagementKey } from "./settings";
+import { OPENROUTER_PROVIDER, openRouterUsageProvider } from "./openrouter-usage";
 import { runAsAuthBroker, setLogFormat } from "./logging";
 import { buildControlRoutes } from "./routes";
 import { declineMcpUpload } from "./mcp-upload";
@@ -13,7 +15,7 @@ import { refreshBrokerOAuthCredential } from "./mcp-refresh";
 
 import type { BrokerSettings, McpOAuthOwner, UsageApiSettings } from "./settings";
 import type { ControlContext } from "./control";
-import { loadSettings } from "./settings";
+import { defaultUsageProvider } from "@oh-my-pi/pi-ai/usage/registry";
 import { logIncomingRequest } from "./request-log";
 import type { ProviderPolicy } from "./provider-policy";
 import { proxyToBroker } from "./proxy";
@@ -21,6 +23,7 @@ import { startUsageApi } from "./usage-api";
 import uiIndex from "../../ui/index.html";
 
 const LOOPBACK_HOSTNAME = "127.0.0.1";
+const DEFAULT_MCP_OAUTH: McpOAuthOwner = "broker";
 
 export interface ServeFlags {
     settings?: string;
@@ -67,8 +70,12 @@ interface StartServeResourcesOptions {
     usageApi?: UsageApiSettings;
 }
 
-async function openAuthStorage(mcpOAuth: McpOAuthOwner, authStorageOptions?: AuthStorageOptions): Promise<AuthState> {
-    const policy = await loadProviderPolicy(mcpOAuth);
+async function openAuthStorage(
+    { mcpOAuth, openRouter }: BrokerSettings,
+    authStorageOptions?: AuthStorageOptions,
+): Promise<AuthState> {
+    const openRouterUsage = openRouterUsageProvider(await readManagementKey(openRouter));
+    const policy = await loadProviderPolicy(mcpOAuth ?? DEFAULT_MCP_OAUTH);
     const store = await openLocalAuthCredentialStore();
     // `authStorageOptions` can override any of these defaults (e.g. the e2e screenshot suite overrides `usageProviderResolver`).
     // The mcp_oauth:* refresh override must stay the default: the headless broker never loads the MCP manager that would otherwise provide it.
@@ -78,6 +85,8 @@ async function openAuthStorage(mcpOAuth: McpOAuthOwner, authStorageOptions?: Aut
             return refreshBrokerOAuthCredential(provider, credential, { reason, signal });
         },
         refreshOAuthCredentialMints: true,
+        usageProviderResolver: (provider) =>
+            provider === OPENROUTER_PROVIDER ? openRouterUsage : defaultUsageProvider(provider),
         ...authStorageOptions,
     });
     try {
@@ -267,8 +276,8 @@ export async function startServe(
     settings: BrokerSettings,
     authStorageOptions?: AuthStorageOptions,
 ): Promise<ServeHandle> {
-    const { mcpOAuth = "broker" } = settings;
-    const { policy, store, storage } = await openAuthStorage(mcpOAuth, authStorageOptions);
+    const { mcpOAuth = DEFAULT_MCP_OAUTH } = settings;
+    const { policy, store, storage } = await openAuthStorage(settings, authStorageOptions);
     const resources = await startServeResources({
         allowedHostname: settings.hostname,
         mcpOAuth,

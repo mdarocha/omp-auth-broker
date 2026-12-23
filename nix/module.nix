@@ -17,6 +17,8 @@ let
   noAuthenticationWarning = "The broker provides no application authentication; expose it only through trusted network controls.";
   settingsFormat = pkgs.formats.json { };
   usesLan = cfg.settings.usageApi != null;
+  usesManagementKey = cfg.settings.openRouter != null;
+  managementKeyCredential = "openrouter-management-key";
   stateDirName = lib.removePrefix "/var/lib/" cfg.dataDir;
 in
 {
@@ -58,6 +60,21 @@ in
             ];
             default = "broker";
             description = "Where omp's MCP OAuth logins are kept: in the shared vault, or in each client's own agent.db.";
+          };
+
+          openRouter = mkOption {
+            type = types.nullOr (
+              types.submodule {
+                options.managementKeyFile = mkOption {
+                  # Not types.path: a path literal would be copied to the world-readable store.
+                  type = types.str;
+                  example = "/run/secrets/openrouter-management-key";
+                  description = "File with a read-only, organization-scoped OpenRouter management key, read by systemd as root and passed to the service as a credential.";
+                };
+              }
+            );
+            default = null;
+            description = "Report the budgets and key limits of every OpenRouter workspace. Without it, only the connected keys' own budgets and the account's credits are reported.";
           };
 
           usageApi = mkOption {
@@ -114,9 +131,16 @@ in
           "serve"
           "--settings"
           (settingsFormat.generate "omp-auth-broker-settings.json" (
-            lib.filterAttrs (_: value: value != null) cfg.settings
+            lib.filterAttrs (_: value: value != null) (
+              cfg.settings
+              // lib.optionalAttrs usesManagementKey {
+                openRouter.managementKeyFile = "/run/credentials/omp-auth-broker.service/${managementKeyCredential}";
+              }
+            )
           ))
         ];
+        LoadCredential =
+          lib.optional usesManagementKey "${managementKeyCredential}:${cfg.settings.openRouter.managementKeyFile}";
         DynamicUser = true;
         StateDirectory = stateDirName;
         StateDirectoryMode = "0750";

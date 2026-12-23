@@ -1,6 +1,10 @@
 import type { AuthStorage, OAuthProviderId } from "@oh-my-pi/pi-ai";
 import { errorMessage } from "./http";
+import { OPENROUTER_PROVIDER } from "./openrouter-usage";
 import { PASTE_CODE_LOGIN_PROVIDERS } from "@oh-my-pi/pi-ai";
+
+/** Their logins also take an API key, which is the only way to pick the key and its workspace. */
+export const PASTE_KEY_LOGIN_PROVIDERS: ReadonlySet<string> = new Set([OPENROUTER_PROVIDER]);
 
 const loginSessionTtlMs = 10 * 60 * 1000;
 
@@ -108,6 +112,7 @@ export interface LoginControllerOptions {
 
 export function buildLoginController(options: LoginControllerOptions) {
     const { provider, session, completeStart } = options;
+    const acceptsPaste = PASTE_CODE_LOGIN_PROVIDERS.has(provider) || PASTE_KEY_LOGIN_PROVIDERS.has(provider);
     return {
         onAuth: (auth) => {
             if (auth.url) {
@@ -131,7 +136,7 @@ export function buildLoginController(options: LoginControllerOptions) {
             }
             return PASTE_CODE_LOGIN_PROVIDERS.has(provider) ? waitForCode(session) : "";
         },
-        ...(PASTE_CODE_LOGIN_PROVIDERS.has(provider) ? { onManualCodeInput: async () => waitForCode(session) } : {}),
+        ...(acceptsPaste ? { onManualCodeInput: async () => waitForCode(session) } : {}),
     } satisfies Parameters<AuthStorage["oauth"]["login"]>[1];
 }
 

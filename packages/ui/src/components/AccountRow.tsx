@@ -1,4 +1,5 @@
 import { formatDate, relativeTime } from "../lib/format";
+import { accountName } from "../lib/account";
 import type { Credential } from "../api/types";
 import { Icon } from "./Icon";
 import powerOff from "lucide-static/icons/power-off.svg" with { type: "text" };
@@ -14,16 +15,6 @@ interface AccountRowProps {
     onRemove: () => void;
 }
 
-function identityFor(credential: Credential): string {
-    return (
-        credential.credential.email ||
-        credential.credential.orgName ||
-        credential.credential.accountId ||
-        credential.identityKey ||
-        "Default account"
-    );
-}
-
 export function AccountRow({ credential, changing, onDisable, onRemove }: AccountRowProps) {
     const disabled = Boolean(credential.disabled || credential.credential.disabled);
     const now = useNow();
@@ -35,7 +26,7 @@ export function AccountRow({ credential, changing, onDisable, onRemove }: Accoun
                     {credential.provider}
                 </span>
             </td>
-            <td data-label="Identity">{identityFor(credential)}</td>
+            <td data-label="Identity">{accountName(credential)}</td>
             <td className="mono" data-label="Type">
                 {credential.credential.type.replace("_", " ")}
             </td>

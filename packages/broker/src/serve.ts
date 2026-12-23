@@ -6,9 +6,11 @@ import { AuthStorage } from "@oh-my-pi/pi-ai";
 
 import { json, rejectDisallowedHost } from "./http";
 import { loadProviderPolicy, withProviderPolicy } from "./provider-policy";
+import { OPENROUTER_PROVIDER, openRouterUsageProvider } from "./openrouter-usage";
 import { runAsAuthBroker, setLogFormat } from "./logging";
 import { buildControlRoutes } from "./routes";
 import { declineMcpUpload } from "./mcp-upload";
+import { defaultUsageProvider } from "@oh-my-pi/pi-ai/usage/registry";
 import { refreshBrokerOAuthCredential } from "./mcp-refresh";
 
 import type { BrokerSettings, McpOAuthOwner, UsageApiSettings } from "./settings";
@@ -78,6 +80,8 @@ async function openAuthStorage(mcpOAuth: McpOAuthOwner, authStorageOptions?: Aut
             return refreshBrokerOAuthCredential(provider, credential, { reason, signal });
         },
         refreshOAuthCredentialMints: true,
+        usageProviderResolver: (provider) =>
+            provider === OPENROUTER_PROVIDER ? openRouterUsageProvider : defaultUsageProvider(provider),
         ...authStorageOptions,
     });
     try {

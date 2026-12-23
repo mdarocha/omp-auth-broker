@@ -44,6 +44,14 @@ function formatAmount(value: number | undefined, unit: string): string {
     return `${compactNumber.format(value)}${unit === "unknown" ? "" : ` ${unit}`}`;
 }
 
+function formatUsage({ limit, remaining, unit, used }: UsageAmount): string {
+    // Prepaid balances have no limit to compare against.
+    if (used === undefined && limit === undefined && remaining !== undefined) {
+        return `${formatAmount(remaining, unit)} left`;
+    }
+    return `${formatAmount(used, unit)} / ${formatAmount(limit, unit)}`;
+}
+
 const STATUS_EXPLANATIONS: Record<string, string> = {
     ok: "Usage is within the reported limit.",
     warning: "Usage is approaching the reported limit.",
@@ -68,10 +76,7 @@ function reportRow(report: UsageReport, limit: UsageLimit) {
                 {limit.window?.label && <small>{limit.window.label}</small>}
             </td>
             <td className="numeric usage-amount" data-label="Used / limit">
-                <span>
-                    {formatAmount(limit.amount.used, limit.amount.unit)} /{" "}
-                    {formatAmount(limit.amount.limit, limit.amount.unit)}
-                </span>
+                <span>{formatUsage(limit.amount)}</span>
                 {fraction !== undefined && (
                     <progress
                         max="1"

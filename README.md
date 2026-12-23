@@ -92,18 +92,35 @@ A device outside the tailnet can read quota usage from a second listener that se
     "limits": [
         {
             "account": "3f9a1c07",
-            "label": "5 Hour Limit",
+            "label": "Claude 5 Hour",
+            "limit": 100,
             "provider": "anthropic",
+            "remaining": 38,
             "resetsAt": "2026-01-05T12:00:00.000Z",
             "status": "ok",
+            "unit": "percent",
+            "used": 62,
             "usedPercent": 62,
             "window": "5h"
+        },
+        {
+            "account": "b81e44d2",
+            "label": "Credits",
+            "limit": null,
+            "provider": "openrouter",
+            "remaining": 12.5,
+            "resetsAt": null,
+            "status": "ok",
+            "unit": "usd",
+            "used": null,
+            "usedPercent": null,
+            "window": null
         }
     ]
 }
 ```
 
-`account` is a hash that tells several accounts of one provider apart. `usedPercent`, `resetsAt` and `window` are `null` when the provider does not report them. Limits are cached for 5 minutes, so polling more often gains nothing.
+`account` is a hash that tells several accounts of one provider apart. `used`, `limit` and `remaining` are in `unit`. Values the provider does not report are `null`. Limits are cached for 5 minutes, so polling more often gains nothing.
 
 In Home Assistant, read it with the [RESTful integration](https://www.home-assistant.io/integrations/rest/). Check `/usage` for the provider and window names of your accounts:
 
@@ -129,7 +146,28 @@ rest:
             unique_id: omp_anthropic_cost_30d
             unit_of_measurement: USD
             value_template: "{{ value_json.last30Days.anthropic.costUsd | round(2) }}"
+          - name: OpenRouter credits
+            unique_id: omp_openrouter_credits
+            unit_of_measurement: USD
+            value_template: >
+                {{ (value_json.limits | selectattr('account', 'eq', 'b81e44d2')
+                    | selectattr('label', 'eq', 'Credits') | first).remaining }}
+          - name: OpenRouter monthly workspace budget left
+            unique_id: omp_openrouter_workspace_monthly_left
+            unit_of_measurement: USD
+            value_template: >
+                {{ (value_json.limits | selectattr('account', 'eq', 'b81e44d2')
+                    | selectattr('label', 'eq', 'Workspace budget')
+                    | selectattr('window', 'eq', 'monthly') | first).remaining }}
 ```
+
+### OpenRouter accounts and workspaces
+
+An OpenRouter key belongs to one workspace. Add one key for each account or workspace you want to follow: choose OpenRouter under Add provider and paste the key. omp clients can use every key you add.
+
+Each key reports the remaining credits of its account and every budget enforced on it: `Workspace budget`, `Key limit`, and the member and key budgets set by guardrails. Keys of one account report the same credits. In an organization, only keys created by an admin can read credits.
+
+The UI names each key by its first and last characters, as OpenRouter does. `GET /usage` has only the `account` hash. It stays the same for a key, so compare the amounts once to see which hash is which.
 
 ## Development
 

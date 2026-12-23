@@ -1,3 +1,4 @@
+import type { Credential, LoginStartResult, LoginStatusResult, Provider, Snapshot, Usage, Version } from "./types";
 import {
     disabledProvidersSchema,
     loginStartResultSchema,
@@ -7,7 +8,6 @@ import {
     usageSchema,
     versionSchema,
 } from "./types";
-import type { LoginStartResult, LoginStatusResult, Provider, Snapshot, Usage, Version } from "./types";
 import type { z } from "zod";
 
 export function errorMessage(error: unknown): string {
@@ -109,10 +109,10 @@ export async function submitLoginCode(sessionId: string, code: string): Promise<
     }
 }
 
-async function postProvider(path: string, providerId: string): Promise<void> {
+async function postProvider(path: string, providerId: string, accountId?: number): Promise<void> {
     const response = await fetch(path, {
         method: "POST",
-        body: JSON.stringify({ provider: providerId }),
+        body: JSON.stringify({ id: accountId, provider: providerId }),
         headers: { "content-type": "application/json" },
     });
     if (!response.ok) {
@@ -121,8 +121,8 @@ async function postProvider(path: string, providerId: string): Promise<void> {
     }
 }
 
-export async function logout(providerId: string): Promise<void> {
-    await postProvider("/api/logout", providerId);
+export async function removeAccount({ id, provider }: Credential): Promise<void> {
+    await postProvider("/api/logout", provider, id);
 }
 
 export async function disableProvider(providerId: string): Promise<void> {

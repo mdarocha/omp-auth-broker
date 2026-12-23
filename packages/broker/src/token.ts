@@ -1,8 +1,9 @@
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { mkdir, readFile } from "node:fs/promises";
 import { getConfigRootDir } from "@oh-my-pi/pi-utils";
 import { randomBytes } from "node:crypto";
 import { withFileLock } from "@oh-my-pi/pi-utils/file-lock";
+import { writeFileAtomic } from "./atomic-file";
 
 export interface TokenFlags {
     regenerate: boolean;
@@ -27,12 +28,7 @@ export async function readToken(): Promise<string | undefined> {
 }
 
 export async function writeToken(token: string): Promise<void> {
-    const tokenPath = getTokenFilePath();
-    const stagedPath = `${tokenPath}.${process.pid}.tmp`;
-    await writeFile(stagedPath, `${token}\n`, { mode: 0o600 });
-    await chmod(stagedPath, 0o600);
-    // Readers take no lock, so the token must never be visible half-written.
-    await rename(stagedPath, tokenPath);
+    await writeFileAtomic(getTokenFilePath(), `${token}\n`);
 }
 
 export function generateToken(): string {

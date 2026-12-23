@@ -13,6 +13,8 @@ export interface TestApp {
     baseUrl: string;
     mockProvider: MockProviderServer;
     close: () => Promise<void>;
+    /** Stop the broker and start it again on the same vault. `baseUrl` changes. */
+    restart: () => Promise<void>;
 }
 
 interface IsolatedTestEnvironment {
@@ -91,7 +93,17 @@ export async function startTestApp(options: StartTestAppOptions = {}): Promise<T
             await options.seed();
         }
         resources.serve = await startServe({ port: 0 }, options.authStorageOptions);
-        return { baseUrl: resources.serve.url, close, mockProvider };
+        const app: TestApp = {
+            baseUrl: resources.serve.url,
+            close,
+            mockProvider,
+            restart: async () => {
+                await resources.serve?.close();
+                resources.serve = await startServe({ port: 0 }, options.authStorageOptions);
+                app.baseUrl = resources.serve.url;
+            },
+        };
+        return app;
     } catch (error) {
         await close();
         throw error;

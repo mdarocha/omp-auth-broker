@@ -16,7 +16,12 @@ export interface MockMcpTokenServer {
     stop: () => void;
 }
 
-export function startMockMcpTokenServer(): MockMcpTokenServer {
+interface MockMcpTokenServerOptions {
+    /** Holds back each token response until it resolves. */
+    beforeResponse?: () => Promise<void>;
+}
+
+export function startMockMcpTokenServer({ beforeResponse }: MockMcpTokenServerOptions = {}): MockMcpTokenServer {
     const requests: URLSearchParams[] = [];
 
     const server = Bun.serve({
@@ -27,6 +32,7 @@ export function startMockMcpTokenServer(): MockMcpTokenServer {
             if (request.method === "POST" && url.pathname === "/token") {
                 const params = new URLSearchParams(await request.text());
                 requests.push(params);
+                await beforeResponse?.();
                 return Response.json({
                     access_token: DEFAULT_ACCESS_TOKEN,
                     refresh_token: DEFAULT_REFRESH_TOKEN,

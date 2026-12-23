@@ -7,7 +7,7 @@ interface AccountsTableProps {
 }
 
 export function AccountsTable({ snapshot }: AccountsTableProps) {
-    const { removing, removeProvider } = useVault();
+    const { changing, removeProvider, setProviderDisabled } = useVault();
     return (
         <table>
             <thead>
@@ -28,7 +28,8 @@ export function AccountsTable({ snapshot }: AccountsTableProps) {
                     <AccountRow
                         key={entry.id}
                         credential={entry}
-                        removing={removing === entry.provider}
+                        changing={changing === entry.provider}
+                        onDisable={() => void setProviderDisabled(entry.provider, true)}
                         onRemove={() => void removeProvider(entry.provider)}
                     />
                 ))}

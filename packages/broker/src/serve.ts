@@ -5,6 +5,7 @@ import type { AuthBrokerServerHandle } from "@oh-my-pi/pi-ai/auth-broker";
 import { AuthStorage } from "@oh-my-pi/pi-ai";
 
 import { json, rejectDisallowedHost } from "./http";
+import { loadProviderPolicy, withProviderPolicy } from "./provider-policy";
 import { runAsAuthBroker, setLogFormat } from "./logging";
 import { buildControlRoutes } from "./routes";
 import { refreshBrokerOAuthCredential } from "./mcp-refresh";
@@ -13,6 +14,7 @@ import type { BrokerSettings } from "./settings";
 import type { ControlContext } from "./control";
 import { loadSettings } from "./settings";
 import { logIncomingRequest } from "./request-log";
+import type { ProviderPolicy } from "./provider-policy";
 import { proxyToBroker } from "./proxy";
 import uiIndex from "../../ui/index.html";
 
@@ -28,6 +30,7 @@ export interface ServeHandle {
 }
 
 interface AuthState {
+    policy: ProviderPolicy;
     store: SqliteAuthCredentialStore;
     storage: AuthStorage;
 }
@@ -50,16 +53,18 @@ interface ServeResources {
 
 interface StartServeResourcesOptions {
     allowedHostname?: string;
+    policy: ProviderPolicy;
     port: number;
     storage: AuthStorage;
     store: SqliteAuthCredentialStore;
 }
 
 async function openAuthStorage(authStorageOptions?: AuthStorageOptions): Promise<AuthState> {
+    const policy = await loadProviderPolicy();
     const store = await openLocalAuthCredentialStore();
     // `authStorageOptions` can override any of these defaults (e.g. the e2e screenshot suite overrides `usageProviderResolver`).
     // The mcp_oauth:* refresh override must stay the default: the headless broker never loads the MCP manager that would otherwise provide it.
-    const storage = new AuthStorage(store, {
+    const storage = new AuthStorage(withProviderPolicy(store, policy), {
         refreshOAuthCredential: (...args) => {
             const [provider, , credential, signal, reason] = args;
             return refreshBrokerOAuthCredential(provider, credential, { reason, signal });
@@ -73,7 +78,7 @@ async function openAuthStorage(authStorageOptions?: AuthStorageOptions): Promise
         await Promise.resolve(storage.close());
         throw error;
     }
-    return { store, storage };
+    return { policy, store, storage };
 }
 
 async function startPublicServer({
@@ -104,6 +109,15 @@ async function startPublicServer({
             },
             "/api/providers": {
                 GET: routeHandler(controlRoutes["/api/providers"].GET),
+            },
+            "/api/providers/disable": {
+                POST: routeHandler(controlRoutes["/api/providers/disable"].POST),
+            },
+            "/api/providers/disabled": {
+                GET: routeHandler(controlRoutes["/api/providers/disabled"].GET),
+            },
+            "/api/providers/enable": {
+                POST: routeHandler(controlRoutes["/api/providers/enable"].POST),
             },
             "/api/snapshot": {
                 GET: routeHandler(controlRoutes["/api/snapshot"].GET),
@@ -166,13 +180,10 @@ function startBroker(storage: AuthStorage): AuthBrokerServerHandle {
     );
 }
 
-function createControlContext(
-    store: SqliteAuthCredentialStore,
-    storage: AuthStorage,
-    broker: AuthBrokerServerHandle,
-): ControlContext {
+function createControlContext({ policy, store, storage }: AuthState, broker: AuthBrokerServerHandle): ControlContext {
     return {
         brokerBase: `http://127.0.0.1:${broker.port}`,
+        policy,
         sessions: new Map(),
         storage,
         store,
@@ -181,6 +192,7 @@ function createControlContext(
 
 async function startServeResources({
     allowedHostname,
+    policy,
     port,
     storage,
     store,
@@ -191,7 +203,7 @@ async function startServeResources({
         broker = startBroker(storage);
         server = await startPublicServer({
             allowedHostname,
-            context: createControlContext(store, storage, broker),
+            context: createControlContext({ policy, store, storage }, broker),
             port,
         });
         return { broker, server };
@@ -237,9 +249,10 @@ export async function startServe(
     settings: BrokerSettings,
     authStorageOptions?: AuthStorageOptions,
 ): Promise<ServeHandle> {
-    const { store, storage } = await openAuthStorage(authStorageOptions);
+    const { policy, store, storage } = await openAuthStorage(authStorageOptions);
     const resources = await startServeResources({
         allowedHostname: settings.hostname,
+        policy,
         port: settings.port,
         storage,
         store,

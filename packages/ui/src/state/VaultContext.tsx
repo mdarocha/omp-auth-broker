@@ -1,5 +1,14 @@
 import type { AsyncState, Provider, Snapshot, Usage } from "../api/types";
-import { errorMessage, getProviders, getSnapshot, getUsage, logout } from "../api/client";
+import {
+    disableProvider,
+    enableProvider,
+    errorMessage,
+    getDisabledProviders,
+    getProviders,
+    getSnapshot,
+    getUsage,
+    logout,
+} from "../api/client";
 import { useCallback, useContext, useEffect, useMemo, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { createContext } from "preact";
@@ -12,42 +21,34 @@ interface VaultContextValue {
     reloadProviders: () => void;
     reloadUsage: () => void;
     refreshVault: () => void;
+    disabledProviders: AsyncState<string[]>;
     removeProvider: (provider: string) => Promise<void>;
-    removing: string | null;
-    removeError: string | null;
+    setProviderDisabled: (provider: string, disabled: boolean) => Promise<void>;
+    /** Provider whose change is being saved. */
+    changing: string | null;
+    changeError: string | null;
 }
 
 const VaultContext = createContext<VaultContextValue | undefined>(undefined);
 const usageRefreshIntervalMs = 30_000;
 
+function useAsyncData<T>(load: () => Promise<T>): [AsyncState<T>, () => Promise<void>] {
+    const [state, setState] = useState<AsyncState<T>>({ phase: "loading" });
+    const reload = useCallback(async () => {
+        try {
+            setState({ phase: "ready", data: await load() });
+        } catch (error) {
+            setState({ phase: "error", message: errorMessage(error) });
+        }
+    }, [load]);
+    return [state, reload];
+}
+
 function useVaultData() {
-    const [snapshot, setSnapshot] = useState<AsyncState<Snapshot>>({ phase: "loading" });
-    const [usage, setUsage] = useState<AsyncState<Usage>>({ phase: "loading" });
-    const [providers, setProviders] = useState<AsyncState<Provider[]>>({ phase: "loading" });
-
-    const reloadSnapshot = useCallback(async () => {
-        try {
-            setSnapshot({ phase: "ready", data: await getSnapshot() });
-        } catch (error) {
-            setSnapshot({ phase: "error", message: errorMessage(error) });
-        }
-    }, []);
-
-    const reloadProviders = useCallback(async () => {
-        try {
-            setProviders({ phase: "ready", data: await getProviders() });
-        } catch (error) {
-            setProviders({ phase: "error", message: errorMessage(error) });
-        }
-    }, []);
-
-    const reloadUsage = useCallback(async () => {
-        try {
-            setUsage({ phase: "ready", data: await getUsage() });
-        } catch (error) {
-            setUsage({ phase: "error", message: errorMessage(error) });
-        }
-    }, []);
+    const [snapshot, reloadSnapshot] = useAsyncData(getSnapshot);
+    const [usage, reloadUsage] = useAsyncData(getUsage);
+    const [providers, reloadProviders] = useAsyncData(getProviders);
+    const [disabledProviders, reloadDisabledProviders] = useAsyncData(getDisabledProviders);
 
     const refreshVault = useCallback(() => {
         void reloadSnapshot();
@@ -58,7 +59,8 @@ function useVaultData() {
         void reloadSnapshot();
         void reloadUsage();
         void reloadProviders();
-    }, [reloadProviders, reloadSnapshot, reloadUsage]);
+        void reloadDisabledProviders();
+    }, [reloadDisabledProviders, reloadProviders, reloadSnapshot, reloadUsage]);
 
     useEffect(() => {
         const interval = setInterval(() => {
@@ -69,32 +71,55 @@ function useVaultData() {
         return () => clearInterval(interval);
     }, [reloadUsage]);
 
-    return { snapshot, providers, usage, reloadSnapshot, reloadProviders, reloadUsage, refreshVault };
+    return {
+        disabledProviders,
+        snapshot,
+        providers,
+        usage,
+        reloadDisabledProviders,
+        reloadSnapshot,
+        reloadProviders,
+        reloadUsage,
+        refreshVault,
+    };
 }
 
 export function VaultProvider({ children }: { children: ComponentChildren }) {
-    const { snapshot, providers, usage, reloadSnapshot, reloadProviders, reloadUsage, refreshVault } = useVaultData();
-    const [removing, setRemoving] = useState<string | null>(null);
-    const [removeError, setRemoveError] = useState<string | null>(null);
+    const { reloadDisabledProviders, ...data } = useVaultData();
+    const { disabledProviders, snapshot, providers, usage } = data;
+    const { reloadSnapshot, reloadProviders, reloadUsage, refreshVault } = data;
+    const [changing, setChanging] = useState<string | null>(null);
+    const [changeError, setChangeError] = useState<string | null>(null);
+
+    const changeProvider = useCallback(
+        async (provider: string, change: () => Promise<void>) => {
+            setChanging(provider);
+            setChangeError(null);
+            try {
+                await change();
+                await Promise.all([reloadSnapshot(), reloadUsage(), reloadDisabledProviders()]);
+            } catch (error) {
+                setChangeError(errorMessage(error));
+            } finally {
+                setChanging(null);
+            }
+        },
+        [reloadDisabledProviders, reloadSnapshot, reloadUsage],
+    );
 
     const removeProvider = useCallback(
         async (provider: string) => {
-            const confirmed = globalThis.confirm(`Remove all ${provider} credentials from the shared vault?`);
-            if (!confirmed) {
-                return;
-            }
-            setRemoving(provider);
-            setRemoveError(null);
-            try {
-                await logout(provider);
-                await Promise.all([reloadSnapshot(), reloadUsage()]);
-            } catch (error) {
-                setRemoveError(errorMessage(error));
-            } finally {
-                setRemoving(null);
+            if (globalThis.confirm(`Remove all ${provider} credentials from the shared vault?`)) {
+                await changeProvider(provider, () => logout(provider));
             }
         },
-        [reloadSnapshot, reloadUsage],
+        [changeProvider],
+    );
+
+    const setProviderDisabled = useCallback(
+        (provider: string, disabled: boolean) =>
+            changeProvider(provider, () => (disabled ? disableProvider(provider) : enableProvider(provider))),
+        [changeProvider],
     );
 
     const value = useMemo<VaultContextValue>(
@@ -106,9 +131,11 @@ export function VaultProvider({ children }: { children: ComponentChildren }) {
             reloadProviders,
             reloadUsage,
             refreshVault,
+            disabledProviders,
             removeProvider,
-            removing,
-            removeError,
+            setProviderDisabled,
+            changing,
+            changeError,
         }),
         [
             snapshot,
@@ -118,9 +145,11 @@ export function VaultProvider({ children }: { children: ComponentChildren }) {
             reloadProviders,
             reloadUsage,
             refreshVault,
+            disabledProviders,
             removeProvider,
-            removing,
-            removeError,
+            setProviderDisabled,
+            changing,
+            changeError,
         ],
     );
 

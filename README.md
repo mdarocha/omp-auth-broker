@@ -17,7 +17,7 @@ Open the server root to manage the shared vault. The UI lists accounts, starts p
 
 ![The auth broker UI showing connected accounts and usage](docs/screenshots/overview.png)
 
-Add provider opens a picker listing every registered OAuth provider. OAuth login is available only through the UI's `/api/login`, never through `/v1`.
+Add provider opens a picker listing every registered OAuth provider. OAuth login is available only through the UI's `/api/login`, never through `/v1`. Providers that omp marks as an account risk ask for confirmation first.
 
 <details>
 <summary>Add provider screenshot</summary>

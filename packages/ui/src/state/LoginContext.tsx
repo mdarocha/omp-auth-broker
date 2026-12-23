@@ -153,10 +153,16 @@ export function LoginProvider({ children }: { children: ComponentChildren }) {
 
     const beginLogin = useCallback(
         async (provider: Provider) => {
+            const accepted =
+                !provider.riskWarning ||
+                globalThis.confirm(`${provider.name}: use at your own risk\n\n${provider.riskWarning}`);
+            if (!accepted) {
+                return;
+            }
             setLogin(null);
             resetForm();
             try {
-                const started = await startLogin(provider.id);
+                const started = await startLogin(provider);
                 setLogin({ ...started, provider, state: "pending" });
             } catch (error) {
                 setLogin({

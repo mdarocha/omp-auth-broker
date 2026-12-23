@@ -80,10 +80,10 @@ export async function getVersion(): Promise<Version> {
     return fetchJson("/api/version", versionSchema);
 }
 
-export async function startLogin(providerId: string): Promise<LoginStartResult> {
+export async function startLogin({ id, riskWarning }: Provider): Promise<LoginStartResult> {
     return fetchJson("/api/login", loginStartResultSchema, {
         method: "POST",
-        body: JSON.stringify({ provider: providerId }),
+        body: JSON.stringify({ provider: id, ...(riskWarning ? { acceptRisk: true } : {}) }),
         headers: { "content-type": "application/json" },
     });
 }

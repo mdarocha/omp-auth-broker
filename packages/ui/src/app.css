@@ -890,6 +890,17 @@ footer {
     .table-frame .usage-amount progress {
         margin-left: auto;
     }
+
+    .status-badge__tooltip {
+        right: 0;
+        left: auto;
+        transform: translateY(2px);
+    }
+
+    .status-badge:hover .status-badge__tooltip,
+    .status-badge:focus-visible .status-badge__tooltip {
+        transform: none;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

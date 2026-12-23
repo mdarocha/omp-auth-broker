@@ -1,4 +1,5 @@
 import { getOAuthProviders, PASTE_CODE_LOGIN_PROVIDERS } from "@oh-my-pi/pi-ai";
+import { loginRiskWarning } from "@oh-my-pi/pi-ai/oauth";
 import type { OAuthProviderId } from "@oh-my-pi/pi-ai";
 
 import {
@@ -53,6 +54,7 @@ function providersRoute(): Response {
             id: provider.id,
             name: provider.name,
             pasteCode: PASTE_CODE_LOGIN_PROVIDERS.has(provider.id),
+            riskWarning: loginRiskWarning(provider.id),
         })),
     );
 }
@@ -133,9 +135,15 @@ function startLoginFlow(context: ControlContext, provider: OAuthProviderId): Pro
 }
 
 async function loginRoute(request: Request, context: ControlContext): Promise<Response> {
-    const provider = await readProvider(request);
-    if (provider instanceof Response) {
-        return provider;
+    const submission = await readProviderRequest(request);
+    if (submission instanceof Response) {
+        return submission;
+    }
+
+    const { body, provider } = submission;
+    const riskWarning = loginRiskWarning(provider);
+    if (riskWarning !== undefined && body.acceptRisk !== true) {
+        return json({ error: riskWarning }, 400);
     }
 
     return json(await startLoginFlow(context, provider));
@@ -188,17 +196,22 @@ async function loginCodeRoute(
 }
 
 async function logoutRoute(request: Request, context: ControlContext): Promise<Response> {
-    const provider = await readProvider(request);
-    if (provider instanceof Response) {
-        return provider;
+    const submission = await readProviderRequest(request);
+    if (submission instanceof Response) {
+        return submission;
     }
 
-    await context.store.deleteAuthCredentials(provider, "removed via web ui");
-    await context.storage.reload();
+    await context.store.deleteAuthCredentials(submission.provider, "removed via web ui");
+    await context.storage.credentials.reload();
     return json({ ok: true });
 }
 
-async function readProvider(request: Request): Promise<OAuthProviderId | Response> {
+interface ProviderRequest {
+    body: Record<string, unknown>;
+    provider: OAuthProviderId;
+}
+
+async function readProviderRequest(request: Request): Promise<ProviderRequest | Response> {
     const body = await readJsonBody(request);
     if (body instanceof Response) {
         return body;
@@ -213,5 +226,5 @@ async function readProvider(request: Request): Promise<OAuthProviderId | Respons
         return json({ error: "Unknown OAuth provider" }, 400);
     }
 
-    return provider.id;
+    return { body, provider: provider.id };
 }

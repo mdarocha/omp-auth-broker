@@ -1,14 +1,16 @@
 import { AccountsTable } from "./AccountsTable";
 import { AsyncSection } from "./AsyncSection";
+import { DisabledProviders } from "./DisabledProviders";
 import { useVault } from "../state/VaultContext";
 
 export function Accounts() {
-    const { snapshot, removeError, reloadSnapshot } = useVault();
+    const { disabledProviders, snapshot, changeError, reloadSnapshot } = useVault();
+    const hasDisabled = disabledProviders.phase === "ready" && disabledProviders.data.length > 0;
     return (
         <>
-            {removeError && (
+            {changeError && (
                 <p className="notice notice--error" role="alert">
-                    Account removal failed: {removeError}
+                    Change failed: {changeError}
                 </p>
             )}
             <div className="table-frame">
@@ -28,8 +30,8 @@ export function Accounts() {
                     empty={(data) => data.credentials.length === 0}
                     emptyContent={
                         <div className="empty-state">
-                            <p className="label">Vault empty</p>
-                            <h3>Connect your first provider</h3>
+                            <p className="label">{hasDisabled ? "No enabled accounts" : "Vault empty"}</p>
+                            <h3>{hasDisabled ? "Connect or enable a provider" : "Connect your first provider"}</h3>
                             <p>Credentials added here are available to omp clients using this broker.</p>
                         </div>
                     }
@@ -37,6 +39,7 @@ export function Accounts() {
                     {(data) => <AccountsTable snapshot={data} />}
                 </AsyncSection>
             </div>
+            <DisabledProviders />
         </>
     );
 }

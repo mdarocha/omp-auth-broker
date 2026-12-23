@@ -13,6 +13,8 @@ export const providersSchema = z.array(providerSchema);
 
 export type Provider = z.infer<typeof providerSchema>;
 
+export const disabledProvidersSchema = z.array(z.string());
+
 export const credentialDetailSchema = z
     .object({
         accountId: z.string().optional(),

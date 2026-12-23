@@ -32,6 +32,15 @@ export function buildControlRoutes(context: ControlContext) {
         "/api/providers": {
             GET: providersRoute,
         },
+        "/api/providers/disable": {
+            POST: (request: Request) => setProviderDisabledRoute(request, context, true),
+        },
+        "/api/providers/disabled": {
+            GET: () => json(context.policy.disabledProviders()),
+        },
+        "/api/providers/enable": {
+            POST: (request: Request) => setProviderDisabledRoute(request, context, false),
+        },
         "/api/snapshot": {
             GET: () => snapshotRoute(context),
         },
@@ -57,6 +66,21 @@ function providersRoute(): Response {
             riskWarning: loginRiskWarning(provider.id),
         })),
     );
+}
+
+async function setProviderDisabledRoute(
+    request: Request,
+    context: ControlContext,
+    disabled: boolean,
+): Promise<Response> {
+    const submission = await readProviderId(request);
+    if (submission instanceof Response) {
+        return submission;
+    }
+
+    await context.policy.setDisabled(submission.providerId, disabled);
+    await context.storage.credentials.reload();
+    return json({ ok: true });
 }
 
 async function snapshotRoute(context: ControlContext): Promise<Response> {
@@ -141,6 +165,10 @@ async function loginRoute(request: Request, context: ControlContext): Promise<Re
     }
 
     const { body, provider } = submission;
+    if (context.policy.isDisabled(provider)) {
+        return json({ error: "This provider is disabled. Enable it before connecting an account." }, 409);
+    }
+
     const riskWarning = loginRiskWarning(provider);
     if (riskWarning !== undefined && body.acceptRisk !== true) {
         return json({ error: riskWarning }, 400);
@@ -211,17 +239,29 @@ interface ProviderRequest {
     provider: OAuthProviderId;
 }
 
-async function readProviderRequest(request: Request): Promise<ProviderRequest | Response> {
+async function readProviderId(
+    request: Request,
+): Promise<{ body: Record<string, unknown>; providerId: string } | Response> {
     const body = await readJsonBody(request);
     if (body instanceof Response) {
         return body;
     }
 
-    if (!isRecord(body) || typeof body.provider !== "string") {
+    if (!isRecord(body) || typeof body.provider !== "string" || !body.provider) {
         return json({ error: "A provider is required" }, 400);
     }
 
-    const provider = getOAuthProviders().find((candidate) => candidate.id === body.provider);
+    return { body, providerId: body.provider };
+}
+
+async function readProviderRequest(request: Request): Promise<ProviderRequest | Response> {
+    const submission = await readProviderId(request);
+    if (submission instanceof Response) {
+        return submission;
+    }
+
+    const { body, providerId } = submission;
+    const provider = getOAuthProviders().find((candidate) => candidate.id === providerId);
     if (!provider) {
         return json({ error: "Unknown OAuth provider" }, 400);
     }

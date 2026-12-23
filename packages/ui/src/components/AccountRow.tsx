@@ -1,6 +1,7 @@
 import { formatDate, relativeTime } from "../lib/format";
 import type { Credential } from "../api/types";
 import { Icon } from "./Icon";
+import powerOff from "lucide-static/icons/power-off.svg" with { type: "text" };
 import { ProviderIcon } from "./ProviderIcon";
 import { StatusBadge } from "./StatusBadge";
 import trash from "lucide-static/icons/trash-2.svg" with { type: "text" };
@@ -8,7 +9,8 @@ import { useNow } from "../lib/useNow";
 
 interface AccountRowProps {
     credential: Credential;
-    removing: boolean;
+    changing: boolean;
+    onDisable: () => void;
     onRemove: () => void;
 }
 
@@ -22,7 +24,7 @@ function identityFor(credential: Credential): string {
     );
 }
 
-export function AccountRow({ credential, removing, onRemove }: AccountRowProps) {
+export function AccountRow({ credential, changing, onDisable, onRemove }: AccountRowProps) {
     const disabled = Boolean(credential.disabled || credential.credential.disabled);
     const now = useNow();
     return (
@@ -57,12 +59,22 @@ export function AccountRow({ credential, removing, onRemove }: AccountRowProps) 
             </td>
             <td className="action-cell" data-label="">
                 <button
+                    className="icon-button"
+                    type="button"
+                    disabled={changing}
+                    onClick={onDisable}
+                    aria-label="Disable provider"
+                    title="Disable provider"
+                >
+                    <Icon svg={powerOff} />
+                </button>
+                <button
                     className="icon-button icon-button--danger"
                     type="button"
-                    disabled={removing}
+                    disabled={changing}
                     onClick={onRemove}
-                    aria-label={removing ? "Removing…" : "Remove"}
-                    title={removing ? "Removing…" : "Remove"}
+                    aria-label="Remove"
+                    title="Remove"
                 >
                     <Icon svg={trash} />
                 </button>

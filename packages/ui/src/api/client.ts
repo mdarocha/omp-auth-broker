@@ -1,5 +1,5 @@
-import type { LoginStartResult, LoginStatusResult, Provider, Snapshot, Usage, Version } from "./types";
 import {
+    disabledProvidersSchema,
     loginStartResultSchema,
     loginStatusResultSchema,
     providersSchema,
@@ -7,6 +7,7 @@ import {
     usageSchema,
     versionSchema,
 } from "./types";
+import type { LoginStartResult, LoginStatusResult, Provider, Snapshot, Usage, Version } from "./types";
 import type { z } from "zod";
 
 export function errorMessage(error: unknown): string {
@@ -68,6 +69,10 @@ export async function getProviders(): Promise<Provider[]> {
     return fetchJson("/api/providers", providersSchema);
 }
 
+export async function getDisabledProviders(): Promise<string[]> {
+    return fetchJson("/api/providers/disabled", disabledProvidersSchema);
+}
+
 export async function getSnapshot(): Promise<Snapshot> {
     return fetchJson("/api/snapshot", snapshotSchema);
 }
@@ -104,8 +109,8 @@ export async function submitLoginCode(sessionId: string, code: string): Promise<
     }
 }
 
-export async function logout(providerId: string): Promise<void> {
-    const response = await fetch("/api/logout", {
+async function postProvider(path: string, providerId: string): Promise<void> {
+    const response = await fetch(path, {
         method: "POST",
         body: JSON.stringify({ provider: providerId }),
         headers: { "content-type": "application/json" },
@@ -114,4 +119,16 @@ export async function logout(providerId: string): Promise<void> {
         const detail = await extractErrorDetail(response);
         throw new Error(detail);
     }
+}
+
+export async function logout(providerId: string): Promise<void> {
+    await postProvider("/api/logout", providerId);
+}
+
+export async function disableProvider(providerId: string): Promise<void> {
+    await postProvider("/api/providers/disable", providerId);
+}
+
+export async function enableProvider(providerId: string): Promise<void> {
+    await postProvider("/api/providers/enable", providerId);
 }

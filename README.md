@@ -28,6 +28,25 @@ Add provider opens a picker listing every registered OAuth provider. OAuth login
 
 The vault is omp's own credential database at `~/.omp/agent/agent.db`. `/v1/*` is transparently proxied to an in-process upstream broker.
 
+### Disabling a provider
+
+The power button on an account disables its whole provider for every client. The broker stops serving the provider's credentials and refuses new ones, but keeps them in the vault. **Enable** in the Disabled providers list restores them.
+
+Connected clients see the change through the normal snapshot updates. omp's `auth-gateway` drops the provider from `/v1/models` and rejects requests for its models at its next credential poll, about 10 seconds later. Some limits:
+
+- A client that cannot reach the broker keeps using its cached snapshot until the cache expires. The change applies once it reconnects.
+- Access tokens a client already holds are not revoked, and requests in flight finish.
+- Keys a client has locally (environment variables or its own `agent.db`) are not affected.
+- OAuth tokens are not refreshed while their provider is disabled, so a long pause can require a new login.
+
+The same switch is available over HTTP, for any provider ID:
+
+```sh
+curl -H 'content-type: application/json' -d '{"provider":"anthropic"}' http://127.0.0.1:8765/api/providers/disable
+curl -H 'content-type: application/json' -d '{"provider":"anthropic"}' http://127.0.0.1:8765/api/providers/enable
+curl http://127.0.0.1:8765/api/providers/disabled
+```
+
 ## CLI
 
 ```sh

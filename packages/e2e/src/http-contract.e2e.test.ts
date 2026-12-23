@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFrames } from "./stream";
 import { seedVaultCredential } from "../../broker/src/testing/mock-mcp-server";
 import { startTestApp } from "./fixture";
 import type { TestApp } from "./fixture";
@@ -9,7 +10,6 @@ const RISK_PROVIDER = "antigravity-cli";
 const JSON_HEADERS = { "content-type": "application/json" };
 const STREAM_TIMEOUT_MS = 10_000;
 const errorSchema = z.object({ error: z.string() });
-const streamFrameSchema = z.object({ kind: z.string() }).passthrough();
 
 let app: TestApp;
 
@@ -27,22 +27,6 @@ function request(path: string, init?: RequestInit): Promise<Response> {
 
 function postJson(path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
     return request(path, { body: JSON.stringify(body), headers: { ...JSON_HEADERS, ...headers }, method: "POST" });
-}
-
-async function* readFrames(response: Response): AsyncGenerator<z.infer<typeof streamFrameSchema>> {
-    const decoder = new TextDecoder();
-    let buffered = "";
-    for await (const chunk of response.body!) {
-        buffered += decoder.decode(chunk, { stream: true });
-        const events = buffered.split("\n\n");
-        buffered = events.pop() ?? "";
-        for (const event of events) {
-            const data = /^data: (.+)$/m.exec(event)?.[1];
-            if (data) {
-                yield streamFrameSchema.parse(JSON.parse(data));
-            }
-        }
-    }
 }
 
 test.each(["/", "/api/snapshot", "/v1/snapshot"])("serves %s to loopback host names", async (path) => {

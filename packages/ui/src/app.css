@@ -551,7 +551,38 @@ td small {
 
 .action-cell {
     width: 1%;
+    white-space: nowrap;
     text-align: right;
+}
+
+/* Disabled providers */
+
+.disabled-providers {
+    margin-top: var(--space-5);
+}
+
+.disabled-providers h3 {
+    margin: 0 0 var(--space-1);
+}
+
+.disabled-providers ul {
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.disabled-providers li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+    border-top: 1px solid var(--rule);
+}
+
+.disabled-providers li > span:not(.provider-icon) {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 /* Status pills */

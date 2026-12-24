@@ -181,4 +181,66 @@ export const versionSchema = z
 
 export type Version = z.infer<typeof versionSchema>;
 
+export const limitStatusSchema = z
+    .object({
+        limit: z.number(),
+        metric: z.enum(["tokens", "requests", "costUsd"]),
+        providers: z.array(z.string()),
+        used: z.number(),
+        window: z.string(),
+    })
+    .passthrough();
+
+export type LimitStatus = z.infer<typeof limitStatusSchema>;
+
+export const whoamiSchema = z
+    .object({
+        acl: z.boolean(),
+        admin: z.boolean(),
+        caller: z.object({ id: z.string(), node: z.string().optional() }).passthrough().nullable(),
+        limits: z.array(limitStatusSchema),
+        targets: z.array(z.string()),
+    })
+    .passthrough();
+
+export type Whoami = z.infer<typeof whoamiSchema>;
+
+export const callerUsageSchema = z
+    .object({
+        caller: z.string(),
+        costUsd: z.number(),
+        lastSeen: z.number(),
+        model: z.string(),
+        provider: z.string(),
+        requests: z.number(),
+        tokens: z.number(),
+    })
+    .passthrough();
+
+export type CallerUsage = z.infer<typeof callerUsageSchema>;
+
+export const recordedRequestSchema = z
+    .object({
+        at: z.number(),
+        caller: z.string(),
+        durationMs: z.number(),
+        id: z.number(),
+        method: z.string(),
+        node: z.string().nullable(),
+        path: z.string(),
+        status: z.number(),
+    })
+    .passthrough();
+
+export type RecordedRequest = z.infer<typeof recordedRequestSchema>;
+
+export const activitySchema = z
+    .object({
+        requests: z.array(recordedRequestSchema),
+        usage: z.array(callerUsageSchema),
+    })
+    .passthrough();
+
+export type Activity = z.infer<typeof activitySchema>;
+
 export type AsyncState<T> = { phase: "loading" } | { phase: "ready"; data: T } | { phase: "error"; message: string };

@@ -942,3 +942,12 @@ footer {
         transition-duration: 0.01ms !important;
     }
 }
+
+.recent-requests summary {
+    margin-block: var(--space-4);
+    cursor: pointer;
+}
+
+.access-grants {
+    margin: 0 0 var(--space-4);
+}

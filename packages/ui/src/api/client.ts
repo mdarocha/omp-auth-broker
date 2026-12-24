@@ -1,5 +1,16 @@
-import type { Credential, LoginStartResult, LoginStatusResult, Provider, Snapshot, Usage, Version } from "./types";
+import type {
+    Activity,
+    Credential,
+    LoginStartResult,
+    LoginStatusResult,
+    Provider,
+    Snapshot,
+    Usage,
+    Version,
+    Whoami,
+} from "./types";
 import {
+    activitySchema,
     disabledProvidersSchema,
     loginStartResultSchema,
     loginStatusResultSchema,
@@ -7,6 +18,7 @@ import {
     snapshotSchema,
     usageSchema,
     versionSchema,
+    whoamiSchema,
 } from "./types";
 import type { z } from "zod";
 
@@ -79,6 +91,14 @@ export async function getSnapshot(): Promise<Snapshot> {
 
 export async function getUsage(): Promise<Usage> {
     return fetchJson("/api/usage", usageSchema);
+}
+
+export async function getWhoami(): Promise<Whoami> {
+    return fetchJson("/api/whoami", whoamiSchema);
+}
+
+export async function getActivity(): Promise<Activity> {
+    return fetchJson("/api/activity", activitySchema);
 }
 
 export async function getVersion(): Promise<Version> {

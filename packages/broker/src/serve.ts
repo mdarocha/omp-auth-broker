@@ -5,22 +5,30 @@ import type { AuthBrokerServerHandle } from "@oh-my-pi/pi-ai/auth-broker";
 import type { AuthGatewayRouter } from "@oh-my-pi/pi-ai/auth-gateway";
 import { AuthStorage } from "@oh-my-pi/pi-ai";
 
-import { createInferenceRouter, recordInferenceUsage } from "./inference";
-import { json, rejectCrossSite, rejectDisallowedHost } from "./http";
+import { createCallerIdentifier, DEFAULT_TAILSCALE_SOCKET } from "./identity";
+import { createInferenceRouter, handleInferenceRequest, recordInferenceUsage } from "./inference";
+import { denied, handleBrokerRequest } from "./gate";
+import { json, rejectDisallowedHost } from "./http";
 import { loadProviderPolicy, withProviderPolicy } from "./provider-policy";
 import { OPENROUTER_PROVIDER, openRouterUsageProvider } from "./openrouter-usage";
 import { runAsAuthBroker, setLogFormat } from "./logging";
 import { buildControlRoutes } from "./routes";
+import { createAccessControl } from "./access";
 import { declineMcpUpload } from "./mcp-upload";
 import { defaultUsageProvider } from "@oh-my-pi/pi-ai/usage/registry";
 import { refreshBrokerOAuthCredential } from "./mcp-refresh";
 
 import type { BrokerSettings, McpOAuthOwner, UsageApiSettings } from "./settings";
+import type { Caller, IdentifyCaller } from "./identity";
+import type { AccessControl } from "./access";
+import type { Acl } from "./acl";
+import type { ActivityLog } from "./activity";
 import type { ControlContext } from "./control";
 import { loadSettings } from "./settings";
 import { logIncomingRequest } from "./request-log";
+import { openActivityLog } from "./activity";
 import type { ProviderPolicy } from "./provider-policy";
-import { proxyToBroker } from "./proxy";
+import { routeLabel } from "./route-label";
 import { startUsageApi } from "./usage-api";
 import uiIndex from "../../ui/index.html";
 
@@ -45,9 +53,18 @@ interface AuthState {
     storage: AuthStorage;
 }
 
+/** Who may call a route when the settings have an ACL. The `/v1/*` routes check the caller's grants themselves. */
+type RouteAudience = "admins" | "everyone";
+
+type CallerHandler<RequestType extends Request> = (
+    request: RequestType,
+    caller: Caller | undefined,
+) => Response | Promise<Response>;
+
 interface PublicServerOptions {
     allowedHostname?: string;
     context: ControlContext;
+    identify: IdentifyCaller;
     inference: AuthGatewayRouter;
     mcpOAuth: McpOAuthOwner;
     port: number;
@@ -59,6 +76,8 @@ interface CleanupState {
 }
 
 interface ServeResources {
+    access: AccessControl;
+    activity: ActivityLog;
     broker: AuthBrokerServerHandle;
     inference: AuthGatewayRouter;
     server: Bun.Server<undefined>;
@@ -66,7 +85,9 @@ interface ServeResources {
 }
 
 interface StartServeResourcesOptions {
+    acl?: Acl;
     allowedHostname?: string;
+    identify: IdentifyCaller;
     mcpOAuth: McpOAuthOwner;
     policy: ProviderPolicy;
     port: number;
@@ -102,20 +123,24 @@ async function openAuthStorage(mcpOAuth: McpOAuthOwner, authStorageOptions?: Aut
 async function startPublicServer({
     allowedHostname,
     context,
+    identify,
     inference,
     mcpOAuth,
     port,
 }: PublicServerOptions): Promise<Bun.Server<undefined>> {
     const controlRoutes = buildControlRoutes(context);
     const routeHandler = <RequestType extends Request>(
-        handler: (request: RequestType) => Response | Promise<Response>,
-    ) => withRequestLogging(withHostCheck(handler, allowedHostname));
-    const brokerHandler = async (request: Request): Promise<Response> => {
-        const declined = mcpOAuth === "client" ? await declineMcpUpload(request) : undefined;
-        return declined ?? proxyToBroker(request, context.brokerBase);
+        handler: CallerHandler<RequestType>,
+        audience: RouteAudience = "admins",
+    ) => withRequestLogging(withHostCheck(withCaller(handler, audience, { context, identify }), allowedHostname));
+    const brokerHandler: CallerHandler<Request> = async (request, caller) => {
+        const isDeclinable = mcpOAuth === "client" && context.access.evaluate(caller).known;
+        const declined = isDeclinable ? await declineMcpUpload(request) : undefined;
+        return declined ?? handleBrokerRequest(request, caller, context);
     };
-    const inferenceHandler = routeHandler(
-        (request) => rejectCrossSite(request) ?? inference.route(request, LOOPBACK_HOSTNAME),
+    const inferenceHandler = routeHandler<Request>(
+        (request, caller) => handleInferenceRequest(request, caller, { access: context.access, router: inference }),
+        "everyone",
     );
     return Bun.serve({
         hostname: LOOPBACK_HOSTNAME,
@@ -123,6 +148,9 @@ async function startPublicServer({
         port,
         routes: {
             "/": uiIndex,
+            "/api/activity": {
+                GET: routeHandler(controlRoutes["/api/activity"].GET, "everyone"),
+            },
             "/api/login": {
                 POST: routeHandler(controlRoutes["/api/login"].POST),
             },
@@ -154,16 +182,19 @@ async function startPublicServer({
                 GET: routeHandler(controlRoutes["/api/usage"].GET),
             },
             "/api/version": {
-                GET: routeHandler(controlRoutes["/api/version"].GET),
+                GET: routeHandler(controlRoutes["/api/version"].GET, "everyone"),
             },
-            "/v1": routeHandler(brokerHandler),
-            "/v1/*": routeHandler(brokerHandler),
+            "/api/whoami": {
+                GET: routeHandler(controlRoutes["/api/whoami"].GET, "everyone"),
+            },
+            "/v1": routeHandler(brokerHandler, "everyone"),
+            "/v1/*": routeHandler(brokerHandler, "everyone"),
             "/v1/chat/completions": { POST: inferenceHandler },
             "/v1/messages": { POST: inferenceHandler },
             "/v1/models": { GET: inferenceHandler },
             "/v1/responses": { POST: inferenceHandler },
         },
-        fetch: routeHandler(dispatch),
+        fetch: routeHandler(dispatch, "everyone"),
         error(error) {
             logger.error("omp-auth-broker request failed", {
                 error: error instanceof Error ? error.message : String(error),
@@ -174,7 +205,7 @@ async function startPublicServer({
 }
 
 async function closeResources(
-    { broker, inference, server, usageServer }: Partial<ServeResources>,
+    { access, activity, broker, inference, server, usageServer }: Partial<ServeResources>,
     storage: AuthStorage,
 ): Promise<void> {
     const state: CleanupState = { failure: undefined, hasFailure: false };
@@ -182,6 +213,8 @@ async function closeResources(
     await closeResource(server ? () => server.stop(true) : undefined, state);
     await closeResource(inference ? () => inference.close() : undefined, state);
     await closeResource(broker ? () => broker.close() : undefined, state);
+    await closeResource(access?.close, state);
+    await closeResource(activity?.close, state);
     await closeResource(() => storage.close(), state);
     if (state.hasFailure) {
         throw state.failure;
@@ -213,8 +246,13 @@ function startBroker(storage: AuthStorage): AuthBrokerServerHandle {
     );
 }
 
-function createControlContext({ policy, store, storage }: AuthState, broker: AuthBrokerServerHandle): ControlContext {
+function createControlContext(
+    { access, activity, policy, store, storage }: AuthState & Pick<ControlContext, "access" | "activity">,
+    broker: AuthBrokerServerHandle,
+): ControlContext {
     return {
+        access,
+        activity,
         brokerBase: `http://127.0.0.1:${broker.port}`,
         policy,
         sessions: new Map(),
@@ -223,8 +261,24 @@ function createControlContext({ policy, store, storage }: AuthState, broker: Aut
     };
 }
 
+async function startGuardedBroker(
+    acl: Acl | undefined,
+    storage: AuthStorage,
+    resources: Partial<ServeResources>,
+): Promise<Pick<ServeResources, "access" | "activity" | "broker">> {
+    const activity = await openActivityLog();
+    resources.activity = activity;
+    const access = createAccessControl(acl, activity);
+    resources.access = access;
+    const broker = startBroker(storage);
+    resources.broker = broker;
+    return { access, activity, broker };
+}
+
 async function startServeResources({
+    acl,
     allowedHostname,
+    identify,
     mcpOAuth,
     policy,
     port,
@@ -236,18 +290,18 @@ async function startServeResources({
         inference: createInferenceRouter(storage),
     };
     try {
-        const broker = startBroker(storage);
-        resources.broker = broker;
+        const { access, activity, broker } = await startGuardedBroker(acl, storage, resources);
         const server = await startPublicServer({
             allowedHostname,
-            context: createControlContext({ policy, store, storage }, broker),
+            context: createControlContext({ access, activity, policy, store, storage }, broker),
+            identify,
             inference: resources.inference,
             mcpOAuth,
             port,
         });
         resources.server = server;
         resources.usageServer = usageApi && startUsageApi(usageApi, storage);
-        return { ...resources, broker, server };
+        return { ...resources, access, activity, broker, server };
     } catch (error) {
         await closeResources(resources, storage);
         throw error;
@@ -293,7 +347,9 @@ export async function startServe(
     const { mcpOAuth = "broker" } = settings;
     const { policy, store, storage } = await openAuthStorage(mcpOAuth, authStorageOptions);
     const resources = await startServeResources({
+        acl: settings.acl,
         allowedHostname: settings.hostname,
+        identify: createCallerIdentifier(settings.tailscaleSocket ?? DEFAULT_TAILSCALE_SOCKET),
         mcpOAuth,
         policy,
         port: settings.port,
@@ -304,7 +360,7 @@ export async function startServe(
     const usageUrl = resources.usageServer?.url.origin;
     const url = `http://${LOOPBACK_HOSTNAME}:${resources.server.port}`;
     logger.info("omp-auth-broker listening", {
-        auth: "none (network-gated)",
+        auth: settings.acl ? "Tailscale identity (ACL)" : "none (network-gated)",
         ui: "/",
         url,
         ...(usageUrl ? { usageUrl } : {}),
@@ -324,6 +380,25 @@ function withHostCheck<RequestType extends Request, ResponseType>(
     allowedHostname?: string,
 ): (request: RequestType) => Response | ResponseType {
     return (request) => rejectDisallowedHost(request, allowedHostname) ?? handler(request);
+}
+
+function withCaller<RequestType extends Request>(
+    handler: CallerHandler<RequestType>,
+    audience: RouteAudience,
+    { context: { access, activity }, identify }: Pick<PublicServerOptions, "context" | "identify">,
+): (request: RequestType) => Promise<Response> {
+    return async (request) => {
+        const startedAt = performance.now();
+        const caller = await identify(request);
+        const isAllowed = audience === "everyone" || access.evaluate(caller).admin;
+        const response = isAllowed ? await handler(request, caller) : denied(caller, "manage it");
+        const path = routeLabel(request);
+        if (path !== undefined) {
+            const durationMs = Math.round(performance.now() - startedAt);
+            activity.recordRequest(caller, { durationMs, method: request.method, path, status: response.status });
+        }
+        return response;
+    };
 }
 
 function withRequestLogging<RequestType extends Request>(

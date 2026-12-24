@@ -1,10 +1,15 @@
-import type { AuthGatewayRouter, ModelResolveOptions } from "@oh-my-pi/pi-ai/auth-gateway";
+import type { AccessControl, CallerAccess } from "./access";
+import type { AuthGatewayClientScope, AuthGatewayRouter, ModelResolveOptions } from "@oh-my-pi/pi-ai/auth-gateway";
 import type { AuthStorage, Model, ObservedUsageEntry, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import { denied, describeCaller } from "./gate";
 import { getBundledModel, getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { buildModelProviderPriorityRank } from "@oh-my-pi/pi-catalog/identity";
+import type { Caller } from "./identity";
 import type { ClientUsageIdentity } from "@oh-my-pi/pi-ai/usage";
 import { createAuthGatewayRouter } from "@oh-my-pi/pi-ai/auth-gateway";
 import { modelKind } from "@oh-my-pi/pi-catalog/types";
+import { rejectCrossSite } from "./http";
 
 const PROVIDER_RANK = buildModelProviderPriorityRank();
 
@@ -59,11 +64,54 @@ export function createInferenceRouter(storage: AuthStorage): AuthGatewayRouter {
     });
 }
 
-/** Write usage the inference router observes to the client usage table; omp's local store drops it. */
+interface InferenceContext {
+    access: AccessControl;
+    router: AuthGatewayRouter;
+}
+
+// The router reports usage after the response has started, without saying whose it is.
+const callerUsage = new AsyncLocalStorage<(entries: ObservedUsageEntry[]) => void>();
+
+/** Limits a request to the providers available to the caller, and keeps callers' provider sessions apart. */
+function callerScope(caller: Caller, { isAvailable }: CallerAccess): AuthGatewayClientScope {
+    return {
+        allows: ({ provider }) => isAvailable(provider),
+        allowsProvider: isAvailable,
+        credentialSessionId: (_provider, sessionId) => sessionId,
+        limitsModels: true,
+        name: caller.id,
+        retain: () => () => {},
+    };
+}
+
+export async function handleInferenceRequest(
+    request: Request,
+    caller: Caller | undefined,
+    { access, router }: InferenceContext,
+): Promise<Response> {
+    const callerAccess = access.evaluate(caller);
+    if (!callerAccess.known) {
+        return denied(caller, "use it");
+    }
+
+    const recordUsage = (entries: ObservedUsageEntry[]): void => {
+        if (caller) {
+            access.recordUsage(caller, entries);
+        }
+    };
+    const scope = caller && access.enabled ? callerScope(caller, callerAccess) : undefined;
+    return (
+        rejectCrossSite(request) ??
+        callerUsage.run(recordUsage, () => router.route(request, describeCaller(caller), scope))
+    );
+}
+
+/** Record usage the inference router observes, which omp's local store drops, per client and per caller. */
 export function recordInferenceUsage(store: SqliteAuthCredentialStore): SqliteAuthCredentialStore {
     return Object.assign(store, {
         recordObservedUsage: (entries: ObservedUsageEntry[], client: ClientUsageIdentity): void => {
             store.recordClientUsage({ ...client, entries });
+            callerUsage.getStore()?.(entries);
         },
     });
 }

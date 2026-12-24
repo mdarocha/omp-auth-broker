@@ -1,7 +1,9 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import type { BrokerSettings } from "../../broker/src/settings";
 import { seedVaultCredential } from "../../broker/src/testing/mock-mcp-server";
 import { startTestApp } from "./fixture";
 import type { TestApp } from "./fixture";
+import { validateAcl } from "../../broker/src/acl";
 import { z } from "zod";
 
 // Two providers that share this model id, in omp's priority order.
@@ -29,7 +31,27 @@ const clientSchema = z.object({
     installId: z.string(),
     providers: z.array(providerUsageSchema),
 });
+const callerUsageSchema = z.object({ caller: z.string(), requests: z.number(), tokens: z.number() });
+const requestSchema = z.object({ caller: z.string(), path: z.string(), status: z.number() });
+const activitySchema = z.object({ requests: z.array(requestSchema), usage: z.array(callerUsageSchema) });
 const clientsSchema = z.object({ clients: z.array(clientSchema) });
+
+const FULL = { "tailscale-user-login": "full@example.com" };
+const MEMBER = { "tailscale-user-login": "member@example.com" };
+const LIMITED = { "tailscale-user-login": "limited@example.com" };
+const STRANGER = { "tailscale-user-login": "stranger@example.net" };
+const TOKENS_PER_REPLY = 18;
+const ACL = validateAcl({
+    grants: [
+        { dst: ["provider:*"], src: ["full@example.com"] },
+        { dst: [`provider:${SECOND_PROVIDER}`], src: ["member@example.com"] },
+        {
+            dst: [`provider:${FIRST_PROVIDER}`],
+            limits: [{ tokens: TOKENS_PER_REPLY, window: "1d" }],
+            src: ["limited@example.com"],
+        },
+    ],
+});
 
 const realFetch = globalThis.fetch;
 let app: TestApp;
@@ -79,15 +101,16 @@ afterAll(() => {
     globalThis.fetch = realFetch;
 });
 
-beforeEach(async () => {
+async function startApp(settings?: Omit<BrokerSettings, "port">): Promise<void> {
     upstreamKeys = [];
     app = await startTestApp({
+        settings,
         seed: async () => {
             await seedVaultCredential(FIRST_PROVIDER, { key: "first-key", type: "api_key" });
             await seedVaultCredential(SECOND_PROVIDER, { key: "second-key", type: "api_key" });
         },
     });
-});
+}
 
 afterEach(() => app.close());
 
@@ -99,70 +122,124 @@ function post(path: string, body: unknown, headers: Record<string, string> = {})
     });
 }
 
-async function readJson(path: string): Promise<unknown> {
-    const response = await realFetch(new URL(path, app.baseUrl));
+async function readJson(path: string, headers: Record<string, string> = {}): Promise<unknown> {
+    const response = await realFetch(new URL(path, app.baseUrl), { headers });
     expect(response.status).toBe(200);
     return response.json();
 }
 
-test("answers the Anthropic API with the stored credential and records the usage", async () => {
-    const response = await post("/v1/messages", PROMPT, { ...CLIENT_HEADERS, "x-api-key": "caller-key" });
+describe("without an ACL", () => {
+    beforeEach(() => startApp());
 
-    expect(response.status).toBe(200);
-    expect(messageSchema.parse(await response.json()).content[0]?.text).toBe(REPLY);
-    expect(upstreamKeys).toEqual(["first-key"]);
+    test("answers the Anthropic API with the stored credential and records the usage", async () => {
+        const response = await post("/v1/messages", PROMPT, { ...CLIENT_HEADERS, "x-api-key": "caller-key" });
 
-    const { clients } = clientsSchema.parse(await readJson("/v1/usage/clients"));
-    expect(clients).toEqual([
-        {
-            hostname: "laptop",
-            installId: "install-e2e",
-            providers: [{ inputTokens: 11, outputTokens: 7, provider: FIRST_PROVIDER, requests: 1 }],
-        },
-    ]);
+        expect(response.status).toBe(200);
+        expect(messageSchema.parse(await response.json()).content[0]?.text).toBe(REPLY);
+        expect(upstreamKeys).toEqual(["first-key"]);
+
+        const { clients } = clientsSchema.parse(await readJson("/v1/usage/clients"));
+        expect(clients).toEqual([
+            {
+                hostname: "laptop",
+                installId: "install-e2e",
+                providers: [{ inputTokens: 11, outputTokens: 7, provider: FIRST_PROVIDER, requests: 1 }],
+            },
+        ]);
+    });
+
+    test("answers the OpenAI API for a model with an Anthropic upstream", async () => {
+        const response = await post("/v1/chat/completions", PROMPT);
+
+        expect(response.status).toBe(200);
+        expect(completionSchema.parse(await response.json()).choices[0]?.message.content).toBe(REPLY);
+    });
+
+    test("streams and records the usage once the stream ends", async () => {
+        const response = await post("/v1/chat/completions", { ...PROMPT, stream: true }, CLIENT_HEADERS);
+
+        expect(response.headers.get("content-type")).toStartWith("text/event-stream");
+        const body = await response.text();
+        expect(body).toContain(REPLY);
+        expect(body).toContain("data: [DONE]");
+
+        const { clients } = clientsSchema.parse(await readJson("/v1/usage/clients"));
+        expect(clients[0]?.providers[0]).toMatchObject({ outputTokens: 7, requests: 1 });
+    });
+
+    test("moves a bare model id to the next provider when the first is disabled", async () => {
+        const disabled = await post("/api/providers/disable", { provider: FIRST_PROVIDER });
+        expect(disabled.status).toBe(200);
+
+        const { data } = modelsSchema.parse(await readJson("/v1/models"));
+        expect([...new Set(data.map((model) => model.owned_by))]).toEqual([SECOND_PROVIDER]);
+        expect(data.map((model) => model.id)).toContain(`${SECOND_PROVIDER}/${MODEL}`);
+
+        const bare = await post("/v1/messages", PROMPT);
+        expect(bare.status).toBe(200);
+        expect(upstreamKeys).toEqual(["second-key"]);
+
+        const named = await post("/v1/messages", { ...PROMPT, model: `${FIRST_PROVIDER}/${MODEL}` });
+        expect(named.status).toBe(404);
+    });
+
+    test("refuses cross-site requests and foreign Host headers without calling a provider", async () => {
+        const crossSite = await post("/v1/messages", PROMPT, { "sec-fetch-site": "cross-site" });
+        expect(crossSite.status).toBe(403);
+
+        const foreignHost = await post("/v1/messages", PROMPT, { host: "attacker.example" });
+        expect(foreignHost.status).toBe(421);
+
+        expect(upstreamKeys).toEqual([]);
+    });
+
+    test("keeps the caller's usage in the activity log", async () => {
+        await post("/v1/messages", PROMPT, FULL);
+
+        const { usage } = activitySchema.parse(await readJson("/api/activity"));
+        expect(usage).toEqual([{ caller: "full@example.com", requests: 1, tokens: TOKENS_PER_REPLY }]);
+    });
 });
 
-test("answers the OpenAI API for a model with an Anthropic upstream", async () => {
-    const response = await post("/v1/chat/completions", PROMPT);
+describe("with an ACL", () => {
+    beforeEach(() => startApp({ acl: ACL }));
 
-    expect(response.status).toBe(200);
-    expect(completionSchema.parse(await response.json()).choices[0]?.message.content).toBe(REPLY);
-});
+    test("refuses callers without a grant", async () => {
+        for (const headers of [STRANGER, {}]) {
+            const inference = await post("/v1/messages", PROMPT, headers);
+            expect(inference.status).toBe(403);
+            const models = await realFetch(new URL("/v1/models", app.baseUrl), { headers });
+            expect(models.status).toBe(403);
+        }
+        expect(upstreamKeys).toEqual([]);
+    });
 
-test("streams and records the usage once the stream ends", async () => {
-    const response = await post("/v1/chat/completions", { ...PROMPT, stream: true }, CLIENT_HEADERS);
+    test("offers and uses only the granted providers", async () => {
+        const { data } = modelsSchema.parse(await readJson("/v1/models", MEMBER));
+        expect([...new Set(data.map((model) => model.owned_by))]).toEqual([SECOND_PROVIDER]);
 
-    expect(response.headers.get("content-type")).toStartWith("text/event-stream");
-    const body = await response.text();
-    expect(body).toContain(REPLY);
-    expect(body).toContain("data: [DONE]");
+        const bare = await post("/v1/messages", PROMPT, MEMBER);
+        expect(bare.status).toBe(200);
+        const named = await post("/v1/messages", { ...PROMPT, model: `${FIRST_PROVIDER}/${MODEL}` }, MEMBER);
+        expect(named.status).toBe(404);
+        expect(upstreamKeys).toEqual(["second-key"]);
+    });
 
-    const { clients } = clientsSchema.parse(await readJson("/v1/usage/clients"));
-    expect(clients[0]?.providers[0]).toMatchObject({ outputTokens: 7, requests: 1 });
-});
+    test.each([false, true])("counts usage towards the caller's limit, stream: %p", async (stream) => {
+        const body = { ...PROMPT, stream };
+        const first = await post("/v1/chat/completions", body, LIMITED);
+        expect(first.status).toBe(200);
+        await first.text();
 
-test("moves a bare model id to the next provider when the first is disabled", async () => {
-    const disabled = await post("/api/providers/disable", { provider: FIRST_PROVIDER });
-    expect(disabled.status).toBe(200);
+        const second = await post("/v1/chat/completions", body, LIMITED);
+        expect(second.status).toBe(404);
+        const other = await post("/v1/chat/completions", body, FULL);
+        expect(other.status).toBe(200);
+        expect(upstreamKeys).toEqual(["first-key", "first-key"]);
 
-    const { data } = modelsSchema.parse(await readJson("/v1/models"));
-    expect([...new Set(data.map((model) => model.owned_by))]).toEqual([SECOND_PROVIDER]);
-    expect(data.map((model) => model.id)).toContain(`${SECOND_PROVIDER}/${MODEL}`);
-
-    const bare = await post("/v1/messages", PROMPT);
-    expect(bare.status).toBe(200);
-    expect(upstreamKeys).toEqual(["second-key"]);
-
-    const named = await post("/v1/messages", { ...PROMPT, model: `${FIRST_PROVIDER}/${MODEL}` });
-    expect(named.status).toBe(404);
-});
-
-test("refuses cross-site requests and foreign Host headers without calling a provider", async () => {
-    const crossSite = await post("/v1/messages", PROMPT, { "sec-fetch-site": "cross-site" });
-    expect(crossSite.status).toBe(403);
-
-    const foreignHost = await post("/v1/messages", PROMPT, { host: "attacker.example" });
-    expect(foreignHost.status).toBe(421);
-
-    expect(upstreamKeys).toEqual([]);
+        const { requests, usage } = activitySchema.parse(await readJson("/api/activity", LIMITED));
+        expect(usage).toEqual([{ caller: "limited@example.com", requests: 1, tokens: TOKENS_PER_REPLY }]);
+        const statuses = requests.filter(({ path }) => path === "/v1/chat/completions").map(({ status }) => status);
+        expect(new Set(statuses)).toEqual(new Set([200, 404]));
+    });
 });

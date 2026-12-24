@@ -7,13 +7,13 @@
 ## Security
 
 > [!CAUTION]
-> 🛑 **There is no application authentication on any route.** Network reachability is the only gate: use loopback or Tailscale. Do not expose this service directly to a public network.
+> 🛑 **There is no application authentication on any route.** Use loopback or Tailscale. Do not expose this service directly to a public network.
 
-Anyone who can reach the service can use the UI, `/api/*`, and `/v1/*`. Cross-site requests to `/api/*` receive `403`, and requests without a JSON content type receive `415`. Those checks are CSRF hardening, not authentication.
+Without an [ACL](#access-control), anyone who can reach the service can use the UI, `/api/*`, and `/v1/*`. Cross-site requests to `/api/*` receive `403`, and requests without a JSON content type receive `415`. Those checks are CSRF hardening, not authentication.
 
 ## Web UI and vault
 
-Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports per-credential provider limits and per-client request and token totals for the last 30 days.
+Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports per-credential provider limits and per-client request and token totals for the last 30 days. Activity by caller shows usage per Tailscale identity and the latest 100 requests.
 
 ![The auth broker UI showing connected accounts and usage](docs/screenshots/overview.png)
 
@@ -71,9 +71,88 @@ Settings file keys:
 
 With `"client"`, `omp auth-broker migrate --include-oauth` still prints `uploaded` for MCP credentials, although the broker does not store them.
 
+`acl` limits what each Tailscale user or tagged node can use, see [Access control](#access-control). `tailscaleSocket` is the path of tailscaled's socket, `/var/run/tailscale/tailscaled.sock` by default.
+
 `usageApi` enables a read-only usage API on the LAN, described below. It is off by default.
 
 `token` exists because some omp clients insist on setting a token. This broker does not validate it.
+
+## Access control
+
+`acl` gives each caller its own providers, MCP servers and usage limits. The format follows Tailscale grants: grants only add access, and everything that no grant allows is denied.
+
+```json
+{
+    "hostname": "broker.your-tailnet.ts.net",
+    "acl": {
+        "groups": { "group:family": ["alice@example.com", "bob@example.com"] },
+        "grants": [
+            { "src": ["me@example.com"], "dst": ["provider:*", "mcp:*", "broker:admin"] },
+            {
+                "src": ["group:family"],
+                "dst": ["provider:anthropic"],
+                "limits": [
+                    { "window": "1d", "tokens": 5000000 },
+                    { "window": "30d", "costUsd": 50 }
+                ]
+            },
+            { "src": ["group:family"], "dst": ["mcp:https://mcp.linear.app/*"] },
+            { "src": ["tag:ci"], "dst": ["provider:openrouter"], "limits": [{ "window": "5h", "requests": 500 }] }
+        ]
+    }
+}
+```
+
+| `src`                                | Matches                                              |
+| ------------------------------------ | ---------------------------------------------------- |
+| `alice@example.com`, `*@example.com` | a Tailscale login, or every login of a domain        |
+| `group:family`                       | the logins listed in `groups`                        |
+| `tag:ci`                             | nodes with that tag                                  |
+| `autogroup:tagged`                   | every tagged node                                    |
+| `local`                              | processes on the broker's host that bypass Tailscale |
+| `*`                                  | everyone above                                       |
+
+| `dst`                              | Allows                                                                                    |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| `provider:anthropic`, `provider:*` | using the shared credentials of a model provider                                          |
+| `mcp:https://host/path`, `mcp:*`   | using the shared OAuth login of an MCP server. A trailing `*` matches the rest of the URL |
+| `broker:admin`                     | the UI's account management, `/api/*`, adding shared credentials, and everyone's activity |
+
+Unknown keys and selectors stop the broker from starting. Restart it after a change.
+
+### Who the caller is
+
+Reach the broker through Tailscale Serve's HTTPS proxy. Serve adds the user's login to every request, including those omp makes, so clients need no setup. It sends no login for tagged nodes, so the broker asks the local tailscaled for the tags behind the source address. Callers that neither can identify, and Tailscale Funnel requests, are denied.
+
+An ephemeral node counts as its tags, or as its owner if it has none. Tailscale does not tell peers whether a node is ephemeral, so tag such nodes to give them their own rules.
+
+Serve removes these headers from what clients send, but any process on the broker's host can forge them. Another reverse proxy in front of the broker, or Serve in TCP mode, makes identities unreliable.
+
+### Limits
+
+A limit has a sliding `window` (`m`, `h` or `d`, at most 30 days) and at least one of `tokens` (input, output and cache), `requests` and `costUsd`. It applies to the providers in the `dst` of its grant, for each caller separately. Nodes with the same set of tags share one budget, so a new ephemeral node does not get a fresh one. A provider is withheld while a limit is spent, unless another grant also allows it.
+
+Limits are not a hard cap. omp sends model requests straight to the provider and reports usage to the broker about every 10 seconds:
+
+- When a limit is spent, the broker takes the credentials away from connected clients. Requests in flight finish.
+- A modified client can report less than it used, or keep a token it already has. OAuth tokens stop working when they expire, API keys do not.
+- Everything omp reports for a provider counts, including usage with the client's own key.
+- An omp `auth-gateway` counts as one caller, whoever uses it.
+
+Without `broker:admin`, `/mcp login` keeps the login on the client's machine, and shared credentials cannot be added or disabled.
+
+The [LAN usage API](#usage-on-the-lan-and-in-home-assistant) has no identities and ignores the ACL.
+
+### Activity
+
+The broker keeps 30 days of requests and reported usage in `auth-broker.activity.db`, next to the vault's `agent` directory, with or without an ACL. It stores the caller, node name, path, status, provider, model and counts, but no prompts or credentials.
+
+```sh
+curl https://broker.your-tailnet.ts.net/api/whoami    # your identity, grants and limits
+curl https://broker.your-tailnet.ts.net/api/activity  # usage per caller, latest requests
+```
+
+Callers without `broker:admin` see only their own activity.
 
 ## Usage on the LAN and in Home Assistant
 
@@ -216,10 +295,24 @@ services.omp-auth-broker = {
   settings = {
     port = 8765;
     hostname = "broker.your-tailnet.ts.net";
+    acl = {
+      groups."group:family" = [ "alice@example.com" ];
+      grants = [
+        {
+          src = [ "me@example.com" ];
+          dst = [ "provider:*" "mcp:*" "broker:admin" ];
+        }
+        {
+          src = [ "group:family" "tag:ci" ];
+          dst = [ "provider:anthropic" ];
+          limits = [ { window = "1d"; tokens = 5000000; } ];
+        }
+      ];
+    };
   };
 };
 ```
 
-`settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null`, `settings.mcpOAuth` to `"broker"` and `settings.usageApi` to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service binds to `127.0.0.1`, plus the `settings.usageApi` address if set, and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
+The options under `settings.acl` are typed, so a misspelt option or an undefined group fails the build. `settings` is rendered to a JSON file and passed to `serve --settings`; it is freeform, so other keys pass through. `settings.port` defaults to `8765`, `settings.hostname` to `null`, `settings.mcpOAuth` to `"broker"`, and `settings.acl` and `settings.usageApi` to `null`. `dataDir` defaults to `/var/lib/omp-auth-broker` and sets `PI_CONFIG_DIR`. The service binds to `127.0.0.1`, plus the `settings.usageApi` address if set, and never opens a firewall. It runs as a hardened systemd `DynamicUser`.
 
 For a full walkthrough — provisioning the host, configuring Tailscale with a scoped ACL policy, exposing the broker as a Tailscale Service, and pointing `omp` installs elsewhere at it — see [`docs/getting-started.md`](docs/getting-started.md).

@@ -210,7 +210,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 curl -sS -o /dev/null -w '%{http_code}\n' https://auth-broker.your-tailnet.ts.net/
 ```
 
-The Web UI and vault are at that same URL in a browser. Anyone who can reach it can use it — the grant in step 4 is the access control.
+The Web UI and vault are at that same URL in a browser. Anyone who can reach it can use it, unless you set `settings.acl`.
+
+To give users and tagged nodes different providers, MCP servers and usage limits, see [Access control](../README.md#access-control). It relies on the HTTPS proxy from step 5. Check how the broker sees a device with `curl https://auth-broker.your-tailnet.ts.net/api/whoami`.
 
 ## 9. Point oh-my-pi at the broker
 
@@ -261,5 +263,7 @@ auth:
 **Client can resolve the name but cannot connect.** Clients on Tailscale 1.94+ discover routes to Tailscale Services automatically. On 1.93 or earlier on Linux, run `sudo tailscale set --accept-routes`.
 
 **Access denied from a device that should have access.** Check the `grants` entry: `dst` must be `svc:auth-broker`, `ip` must include `tcp:443`, and the device's user must match `src`.
+
+**HTTP 403 with "The ACL of this broker does not let ...".** No grant in `settings.acl` covers the caller named in the message. "An unidentified caller" on a tagged node means the broker could not ask tailscaled: look for `could not ask tailscaled about a caller` in the journal.
 
 **oh-my-pi refuses to start, complaining about a missing broker token.** A URL is configured but no token was found. Set `OMP_AUTH_BROKER_TOKEN` or create `<config-root>/auth-broker.token`. Any non-empty string satisfies it.

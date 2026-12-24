@@ -70,7 +70,7 @@ export function isManagedMcpOAuthCredentialId(provider: string): boolean {
     return provider.startsWith(MCP_OAUTH_CREDENTIAL_PREFIX) || provider.startsWith(MCP_OAUTH_LEGACY_CREDENTIAL_PREFIX);
 }
 
-function mcpOAuthServerUrlFromCredentialId(credentialId: string): string | undefined {
+export function mcpOAuthServerUrlFromCredentialId(credentialId: string): string | undefined {
     if (credentialId.startsWith(MCP_OAUTH_PROFILE_CREDENTIAL_PREFIX)) {
         const separator = credentialId.indexOf(":", MCP_OAUTH_PROFILE_CREDENTIAL_PREFIX.length);
         return separator === -1 ? undefined : credentialId.slice(separator + 1) || undefined;

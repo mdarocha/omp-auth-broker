@@ -2,14 +2,14 @@
 
 # omp-auth-broker
 
-`omp-auth-broker` is a lightweight, self-hostable version of omp's auth broker. Run the shared OAuth credential vault, the `/v1` broker API, and a web UI without installing the full omp binary.
+`omp-auth-broker` is a lightweight, self-hostable version of omp's auth broker. Run the shared OAuth credential vault, the `/v1` broker API, an OpenAI- and Anthropic-compatible inference API, and a web UI without installing the full omp binary.
 
 ## Security
 
 > [!CAUTION]
 > 🛑 **There is no application authentication on any route.** Network reachability is the only gate: use loopback or Tailscale. Do not expose this service directly to a public network.
 
-Anyone who can reach the service can use the UI, `/api/*`, and `/v1/*`. Cross-site requests to `/api/*` receive `403`, and requests without a JSON content type receive `415`. Those checks are CSRF hardening, not authentication.
+Anyone who can reach the service can use the UI, `/api/*`, and `/v1/*`. This includes spending your quota through the inference API. Cross-site requests to `/api/*` and the inference API receive `403`, and `/api/*` requests without a JSON content type receive `415`. Those checks are CSRF hardening, not authentication.
 
 ## Web UI and vault
 
@@ -26,7 +26,7 @@ Add provider opens a picker listing every registered OAuth provider. OAuth login
 
 </details>
 
-The vault is omp's own credential database at `~/.omp/agent/agent.db`. `/v1/*` is transparently proxied to an in-process upstream broker.
+The vault is omp's own credential database at `~/.omp/agent/agent.db`. `/v1/*`, except the inference API, is transparently proxied to an in-process upstream broker.
 
 ### Disabling a provider
 
@@ -46,6 +46,31 @@ curl -H 'content-type: application/json' -d '{"provider":"anthropic"}' http://12
 curl -H 'content-type: application/json' -d '{"provider":"anthropic"}' http://127.0.0.1:8765/api/providers/enable
 curl http://127.0.0.1:8765/api/providers/disabled
 ```
+
+## Inference API
+
+Any OpenAI or Anthropic client can call the models of the accounts in the vault:
+
+| Endpoint                    | Format                  |
+| --------------------------- | ----------------------- |
+| `POST /v1/chat/completions` | OpenAI Chat Completions |
+| `POST /v1/responses`        | OpenAI Responses        |
+| `POST /v1/messages`         | Anthropic Messages      |
+| `GET /v1/models`            | OpenAI model list       |
+
+```sh
+curl http://127.0.0.1:8765/v1/chat/completions \
+    -H 'content-type: application/json' \
+    -d '{"model":"claude-sonnet-5","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+OpenAI SDKs take `http://127.0.0.1:8765/v1` as the base URL, and Anthropic SDKs `http://127.0.0.1:8765`. The broker ignores the API key a client sends and uses the stored credential, refreshing it or switching accounts when needed. Every format works with every model.
+
+The model picks the provider. A bare ID such as `claude-sonnet-5` goes to the first enabled provider that has the model and an account, in omp's default order, which puts a model's own vendor before resellers. `provider/id`, as listed by `/v1/models`, names the provider. Models come from the catalog bundled with the broker's omp version, so a newer model needs a broker update.
+
+Tokens and cost appear in the Usage section under the broker's host name, or under the client's own if it sends `x-omp-install-id` and `x-omp-hostname`.
+
+Some providers do not allow a subscription login in other tools. Check their terms before you point other clients at one.
 
 ## CLI
 

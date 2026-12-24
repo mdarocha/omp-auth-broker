@@ -38,3 +38,14 @@ export function formatDate(value: number | undefined, fallback: string): string 
     }
     return fallback;
 }
+
+const wholeNumber = new Intl.NumberFormat("en-US");
+const dollars = new Intl.NumberFormat("en-US", { currency: "USD", style: "currency" });
+
+export function formatCount(value: number): string {
+    return wholeNumber.format(value);
+}
+
+export function formatDollars(value: number): string {
+    return dollars.format(value);
+}

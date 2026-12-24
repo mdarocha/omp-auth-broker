@@ -13,6 +13,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from "preact/ho
 import { accountName } from "../lib/account";
 import type { ComponentChildren } from "preact";
 import { createContext } from "preact";
+import { useAsyncData } from "../lib/useAsyncData";
 
 interface VaultContextValue {
     snapshot: AsyncState<Snapshot>;
@@ -32,18 +33,6 @@ interface VaultContextValue {
 
 const VaultContext = createContext<VaultContextValue | undefined>(undefined);
 const usageRefreshIntervalMs = 30_000;
-
-function useAsyncData<T>(load: () => Promise<T>): [AsyncState<T>, () => Promise<void>] {
-    const [state, setState] = useState<AsyncState<T>>({ phase: "loading" });
-    const reload = useCallback(async () => {
-        try {
-            setState({ phase: "ready", data: await load() });
-        } catch (error) {
-            setState({ phase: "error", message: errorMessage(error) });
-        }
-    }, [load]);
-    return [state, reload];
-}
 
 function useVaultData() {
     const [snapshot, reloadSnapshot] = useAsyncData(getSnapshot);

@@ -13,6 +13,7 @@ import {
 import { fetchBroker, forwardUpstream } from "./proxy";
 import { isRecord, json, readJsonBody } from "./http";
 import type { LoginSession, LoginStartResult } from "./login-session";
+import type { Caller } from "./identity";
 import type { ControlContext } from "./control";
 import { getBuildCommit } from "./build-info";
 
@@ -20,6 +21,9 @@ const REMOVED_CAUSE = "removed via web ui";
 
 export function buildControlRoutes(context: ControlContext) {
     return {
+        "/api/activity": {
+            GET: (_request: Request, caller?: Caller) => activityRoute(context, caller),
+        },
         "/api/login": {
             POST: (request: Request) => loginRoute(request, context),
         },
@@ -53,7 +57,26 @@ export function buildControlRoutes(context: ControlContext) {
         "/api/version": {
             GET: versionRoute,
         },
+        "/api/whoami": {
+            GET: (_request: Request, caller?: Caller) => whoamiRoute(context, caller),
+        },
     };
+}
+
+/** Admins see every caller; anyone else sees only their own activity. */
+function activityRoute({ access, activity }: ControlContext, caller?: Caller): Response {
+    const { admin } = access.evaluate(caller);
+    if (!admin && !caller) {
+        return json({ requests: [], usage: [] });
+    }
+
+    const id = admin ? undefined : caller?.id;
+    return json({ requests: activity.recentRequests(id), usage: activity.usageByCaller(id) });
+}
+
+function whoamiRoute({ access }: ControlContext, caller?: Caller): Response {
+    const { admin, limits, targets } = access.evaluate(caller);
+    return json({ acl: access.enabled, admin, caller: caller ?? null, limits, targets });
 }
 
 async function versionRoute(): Promise<Response> {

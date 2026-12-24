@@ -1,7 +1,10 @@
 import { BlockList, isIP } from "node:net";
+import type { Acl } from "./acl";
 import { readFile } from "node:fs/promises";
 
+import { isAbsolute } from "node:path";
 import { isRecord } from "./http";
+import { validateAcl } from "./acl";
 
 export const DEFAULT_PORT = 8765;
 const DEFAULT_USAGE_PORT = 8766;
@@ -32,6 +35,10 @@ export interface BrokerSettings {
     logJson?: boolean;
     mcpOAuth?: McpOAuthOwner;
     usageApi?: UsageApiSettings;
+    /** Without it, every caller may use and manage everything. */
+    acl?: Acl;
+    /** Path of tailscaled's LocalAPI socket. */
+    tailscaleSocket?: string;
 }
 
 export async function loadSettings(path?: string): Promise<BrokerSettings> {
@@ -65,12 +72,16 @@ function validateSettings(value: Record<string, unknown>): BrokerSettings {
     const logJson = validateLogJson(value.logJson);
     const mcpOAuth = validateMcpOAuth(value.mcpOAuth);
     const usageApi = validateUsageApi(value.usageApi);
+    const acl = validateAcl(value.acl);
+    const tailscaleSocket = validateTailscaleSocket(value.tailscaleSocket);
     return {
         port,
         ...(hostname === undefined ? {} : { hostname }),
         ...(logJson === undefined ? {} : { logJson }),
         ...(mcpOAuth === undefined ? {} : { mcpOAuth }),
         ...(usageApi === undefined ? {} : { usageApi }),
+        ...(acl === undefined ? {} : { acl }),
+        ...(tailscaleSocket === undefined ? {} : { tailscaleSocket }),
     };
 }
 
@@ -102,6 +113,13 @@ function validateMcpOAuth(owner: unknown): McpOAuthOwner | undefined {
         throw new Error('Invalid settings key "mcpOAuth": expected "broker" or "client"');
     }
     return match;
+}
+
+function validateTailscaleSocket(socket: unknown): string | undefined {
+    if (socket !== undefined && (typeof socket !== "string" || !isAbsolute(socket))) {
+        throw new Error('Invalid settings key "tailscaleSocket": expected an absolute path');
+    }
+    return socket;
 }
 
 function validateUsageApi(usageApi: unknown): UsageApiSettings | undefined {

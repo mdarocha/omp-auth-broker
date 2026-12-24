@@ -193,6 +193,9 @@ function normalizeVolatileTimestamps(): void {
         const cells = row.querySelectorAll("td.numeric");
         setAbsoluteRelative(cells[cells.length - 1]); // Last seen
     });
+    document.querySelectorAll('section[aria-labelledby="activity-heading"] table tbody tr').forEach((row) => {
+        setAbsoluteRelative(row.querySelector("td:last-child"));
+    });
 }
 
 async function openProviderPicker(page: Page, addProviderButton: Locator): Promise<Locator> {

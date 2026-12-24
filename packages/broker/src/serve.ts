@@ -2,9 +2,11 @@ import type { AuthStorageOptions, SqliteAuthCredentialStore } from "@oh-my-pi/pi
 import { logger, VERSION } from "@oh-my-pi/pi-utils";
 import { openLocalAuthCredentialStore, startAuthBroker } from "@oh-my-pi/pi-ai/auth-broker";
 import type { AuthBrokerServerHandle } from "@oh-my-pi/pi-ai/auth-broker";
+import type { AuthGatewayRouter } from "@oh-my-pi/pi-ai/auth-gateway";
 import { AuthStorage } from "@oh-my-pi/pi-ai";
 
 import { createCallerIdentifier, DEFAULT_TAILSCALE_SOCKET } from "./identity";
+import { createInferenceRouter, handleInferenceRequest, recordInferenceUsage } from "./inference";
 import { denied, handleBrokerRequest } from "./gate";
 import { json, rejectDisallowedHost } from "./http";
 import { loadProviderPolicy, withProviderPolicy } from "./provider-policy";
@@ -31,6 +33,8 @@ import { startUsageApi } from "./usage-api";
 import uiIndex from "../../ui/index.html";
 
 const LOOPBACK_HOSTNAME = "127.0.0.1";
+// Bun's maximum. A model can think for minutes before its first token; the default closes the connection after 10 seconds.
+const IDLE_TIMEOUT_SECONDS = 255;
 
 export interface ServeFlags {
     settings?: string;
@@ -61,6 +65,7 @@ interface PublicServerOptions {
     allowedHostname?: string;
     context: ControlContext;
     identify: IdentifyCaller;
+    inference: AuthGatewayRouter;
     mcpOAuth: McpOAuthOwner;
     port: number;
 }
@@ -74,6 +79,7 @@ interface ServeResources {
     access: AccessControl;
     activity: ActivityLog;
     broker: AuthBrokerServerHandle;
+    inference: AuthGatewayRouter;
     server: Bun.Server<undefined>;
     usageServer?: Bun.Server<undefined>;
 }
@@ -92,7 +98,7 @@ interface StartServeResourcesOptions {
 
 async function openAuthStorage(mcpOAuth: McpOAuthOwner, authStorageOptions?: AuthStorageOptions): Promise<AuthState> {
     const policy = await loadProviderPolicy(mcpOAuth);
-    const store = await openLocalAuthCredentialStore();
+    const store = recordInferenceUsage(await openLocalAuthCredentialStore());
     // `authStorageOptions` can override any of these defaults (e.g. the e2e screenshot suite overrides `usageProviderResolver`).
     // The mcp_oauth:* refresh override must stay the default: the headless broker never loads the MCP manager that would otherwise provide it.
     const storage = new AuthStorage(withProviderPolicy(store, policy), {
@@ -118,6 +124,7 @@ async function startPublicServer({
     allowedHostname,
     context,
     identify,
+    inference,
     mcpOAuth,
     port,
 }: PublicServerOptions): Promise<Bun.Server<undefined>> {
@@ -131,8 +138,13 @@ async function startPublicServer({
         const declined = isDeclinable ? await declineMcpUpload(request) : undefined;
         return declined ?? handleBrokerRequest(request, caller, context);
     };
+    const inferenceHandler = routeHandler<Request>(
+        (request, caller) => handleInferenceRequest(request, caller, { access: context.access, router: inference }),
+        "everyone",
+    );
     return Bun.serve({
         hostname: LOOPBACK_HOSTNAME,
+        idleTimeout: IDLE_TIMEOUT_SECONDS,
         port,
         routes: {
             "/": uiIndex,
@@ -177,6 +189,10 @@ async function startPublicServer({
             },
             "/v1": routeHandler(brokerHandler, "everyone"),
             "/v1/*": routeHandler(brokerHandler, "everyone"),
+            "/v1/chat/completions": { POST: inferenceHandler },
+            "/v1/messages": { POST: inferenceHandler },
+            "/v1/models": { GET: inferenceHandler },
+            "/v1/responses": { POST: inferenceHandler },
         },
         fetch: routeHandler(dispatch, "everyone"),
         error(error) {
@@ -189,12 +205,13 @@ async function startPublicServer({
 }
 
 async function closeResources(
-    { access, activity, broker, server, usageServer }: Partial<ServeResources>,
+    { access, activity, broker, inference, server, usageServer }: Partial<ServeResources>,
     storage: AuthStorage,
 ): Promise<void> {
     const state: CleanupState = { failure: undefined, hasFailure: false };
     await closeResource(usageServer ? () => usageServer.stop(true) : undefined, state);
     await closeResource(server ? () => server.stop(true) : undefined, state);
+    await closeResource(inference ? () => inference.close() : undefined, state);
     await closeResource(broker ? () => broker.close() : undefined, state);
     await closeResource(access?.close, state);
     await closeResource(activity?.close, state);
@@ -269,13 +286,16 @@ async function startServeResources({
     store,
     usageApi,
 }: StartServeResourcesOptions): Promise<ServeResources> {
-    const resources: Partial<ServeResources> = {};
+    const resources: Partial<ServeResources> & Pick<ServeResources, "inference"> = {
+        inference: createInferenceRouter(storage),
+    };
     try {
         const { access, activity, broker } = await startGuardedBroker(acl, storage, resources);
         const server = await startPublicServer({
             allowedHostname,
             context: createControlContext({ access, activity, policy, store, storage }, broker),
             identify,
+            inference: resources.inference,
             mcpOAuth,
             port,
         });

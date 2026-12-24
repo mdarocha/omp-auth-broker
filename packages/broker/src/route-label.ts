@@ -1,5 +1,6 @@
 const BROKER_ROUTE =
     /^\/v1\/(?:snapshot(?:\/stream)?|usage(?:\/(?:history|observed|clients|stale))?|credentials\/disabled|credential(?:\/\d+\/(?:refresh|disable|disable-if-matches|blocks?))?)$/;
+const INFERENCE_ROUTE = /^\/v1\/(?:chat\/completions|messages|models|responses)$/;
 const LOGIN_CODE_ROUTE = /^\/api\/login\/[^/]+\/code$/;
 
 /**
@@ -14,5 +15,6 @@ export function routeLabel({ method, url }: Request): string | undefined {
     if (LOGIN_CODE_ROUTE.test(pathname)) {
         return "/api/login/:id/code";
     }
-    return pathname.startsWith("/api/") || BROKER_ROUTE.test(pathname) ? pathname : "<unrouted>";
+    const isKnown = pathname.startsWith("/api/") || BROKER_ROUTE.test(pathname) || INFERENCE_ROUTE.test(pathname);
+    return isKnown ? pathname : "<unrouted>";
 }

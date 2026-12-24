@@ -44,9 +44,16 @@ function hostnameFromAuthority(authority: string): string | undefined {
     return match?.[1];
 }
 
+export function rejectCrossSite(request: Request): Response | undefined {
+    return request.headers.get("sec-fetch-site") === "cross-site"
+        ? json({ error: "Cross-site requests are not allowed" }, 403)
+        : undefined;
+}
+
 export async function readJsonBody(request: Request): Promise<unknown> {
-    if (request.headers.get("sec-fetch-site") === "cross-site") {
-        return json({ error: "Cross-site requests are not allowed" }, 403);
+    const crossSite = rejectCrossSite(request);
+    if (crossSite) {
+        return crossSite;
     }
 
     const contentType = request.headers.get("content-type");

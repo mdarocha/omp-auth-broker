@@ -1,14 +1,14 @@
+import { homedir, tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import type { AuthStorageOptions } from "@oh-my-pi/pi-ai";
 import type { BrokerSettings } from "../../broker/src/settings";
-import { join } from "node:path";
 import type { MockProviderServer } from "../../broker/src/testing/mock-provider-server";
 import { refreshDirsFromEnv } from "@oh-my-pi/pi-utils";
 import { registerMockProvider } from "../../broker/src/testing/mock-provider";
 import type { ServeHandle } from "../../broker/src/serve";
 import { startMockProviderServer } from "../../broker/src/testing/mock-provider-server";
 import { startServe } from "../../broker/src/serve";
-import { tmpdir } from "node:os";
 
 export interface TestApp {
     baseUrl: string;
@@ -20,7 +20,7 @@ export interface TestApp {
     restart: () => Promise<void>;
 }
 
-interface IsolatedTestEnvironment {
+export interface IsolatedTestEnvironment {
     configDir: string;
     restore: () => void;
 }
@@ -40,10 +40,12 @@ function restoreConfigDir(previousConfigDir: string | undefined): void {
     refreshDirsFromEnv();
 }
 
-async function isolateTestEnvironment(): Promise<IsolatedTestEnvironment> {
+/** Points omp at an empty config directory until `restore`. */
+export async function isolateTestEnvironment(): Promise<IsolatedTestEnvironment> {
     const previousConfigDir = process.env.PI_CONFIG_DIR;
     const configDir = await mkdtemp(join(tmpdir(), "omp-auth-broker-e2e-"));
-    process.env.PI_CONFIG_DIR = configDir;
+    // The path is resolved against the home directory even when it is absolute.
+    process.env.PI_CONFIG_DIR = relative(homedir(), configDir);
     refreshDirsFromEnv();
     return { configDir, restore: () => restoreConfigDir(previousConfigDir) };
 }

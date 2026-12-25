@@ -3,22 +3,41 @@ import type { ComponentChildren } from "preact";
 
 interface AsyncSectionProps<T> {
     state: AsyncState<T>;
-    loading: ComponentChildren;
-    error: ComponentChildren;
+    /** Shown while loading. Without it, nothing is. */
+    loading?: string;
+    /** What the user is missing when loading fails, as in "Accounts could not be loaded". */
+    failure: string;
+    onRetry?: () => void;
     empty: (data: T) => boolean;
     emptyContent: ComponentChildren;
     children: (data: T) => ComponentChildren;
 }
 
-export function AsyncSection<T>({ state, loading, error, empty, emptyContent, children }: AsyncSectionProps<T>) {
+export function AsyncSection<T>({
+    state,
+    loading,
+    failure,
+    onRetry,
+    empty,
+    emptyContent,
+    children,
+}: AsyncSectionProps<T>) {
     if (state.phase === "loading") {
-        return loading;
+        return loading ? <output className="notice">{loading}</output> : null;
     }
     if (state.phase === "error") {
-        return error;
+        return (
+            <div className="state-block">
+                <p className="notice notice--error" role="alert">
+                    {failure}: {state.message}
+                </p>
+                {onRetry && (
+                    <button className="button button--secondary" type="button" onClick={onRetry}>
+                        Try again
+                    </button>
+                )}
+            </div>
+        );
     }
-    if (empty(state.data)) {
-        return emptyContent;
-    }
-    return children(state.data);
+    return empty(state.data) ? emptyContent : children(state.data);
 }

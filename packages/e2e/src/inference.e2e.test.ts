@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { BrokerSettings } from "../../broker/src/settings";
+import { getConfigRootDir } from "@oh-my-pi/pi-utils";
+import { join } from "node:path";
 import { seedVaultCredential } from "../../broker/src/testing/mock-mcp-server";
 import { startTestApp } from "./fixture";
 import type { TestApp } from "./fixture";
@@ -32,7 +34,16 @@ const clientSchema = z.object({
     providers: z.array(providerUsageSchema),
 });
 const callerUsageSchema = z.object({ caller: z.string(), requests: z.number(), tokens: z.number() });
-const requestSchema = z.object({ caller: z.string(), path: z.string(), status: z.number() });
+const requestSchema = z.object({
+    caller: z.string(),
+    costUsd: z.number().nullable(),
+    inputTokens: z.number().nullable(),
+    model: z.string().nullable(),
+    outputTokens: z.number().nullable(),
+    path: z.string(),
+    provider: z.string().nullable(),
+    status: z.number(),
+});
 const activitySchema = z.object({ requests: z.array(requestSchema), usage: z.array(callerUsageSchema) });
 const clientsSchema = z.object({ clients: z.array(clientSchema) });
 
@@ -198,6 +209,36 @@ describe("without an ACL", () => {
 
         const { usage } = activitySchema.parse(await readJson("/api/activity"));
         expect(usage).toEqual([{ caller: "full@example.com", requests: 1, tokens: TOKENS_PER_REPLY }]);
+    });
+
+    test.each([false, true])("keeps what a request used but not what it said, stream: %p", async (stream) => {
+        const content = "a prompt that must not be stored";
+        const response = await post(
+            "/v1/chat/completions",
+            { ...PROMPT, messages: [{ content, role: "user" }], stream },
+            FULL,
+        );
+        await response.text();
+
+        const { requests } = activitySchema.parse(await readJson("/api/activity"));
+        expect(requests).toEqual([
+            {
+                caller: "full@example.com",
+                costUsd: expect.any(Number),
+                inputTokens: 11,
+                model: MODEL,
+                outputTokens: 7,
+                path: "/v1/chat/completions",
+                provider: FIRST_PROVIDER,
+                status: 200,
+            },
+        ]);
+
+        const files = ["auth-broker.activity.db", "auth-broker.activity.db-wal"];
+        const stored = await Promise.all(files.map((name) => Bun.file(join(getConfigRootDir(), name)).bytes()));
+        for (const bytes of stored) {
+            expect(Buffer.from(bytes).includes(content)).toBe(false);
+        }
     });
 });
 

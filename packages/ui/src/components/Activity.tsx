@@ -1,139 +1,113 @@
-import type { CallerUsage, RecordedRequest } from "../api/types";
-import { formatCount, formatDate, formatDollars, relativeTime } from "../lib/format";
+import type { Activity as ActivityData, AsyncState, CallerUsage } from "../api/types";
+import { formatCount, formatDollars } from "../lib/format";
 import { AsyncSection } from "./AsyncSection";
+import type { Column } from "./DataTable";
+import { DataTable } from "./DataTable";
+import { DateWithAge } from "./DateWithAge";
+import { EmptyState } from "./EmptyState";
 import { getActivity } from "../api/client";
+import { recentRequestColumns } from "./requestColumns";
+import { REQUESTS_PATH } from "../lib/paths";
+import { Section } from "./Section";
 import { useAsyncData } from "../lib/useAsyncData";
-import { useEffect } from "preact/hooks";
-import { useNow } from "../lib/useNow";
 
 const REFRESH_INTERVAL_MS = 30_000;
 
-function UsageByCaller({ usage }: { usage: CallerUsage[] }) {
-    const now = useNow();
+const USAGE_COLUMNS: Column<CallerUsage>[] = [
+    { key: "caller", header: "Caller", cell: ({ caller }) => caller },
+    {
+        key: "provider",
+        header: "Provider",
+        cell: ({ model, provider }) => (
+            <>
+                <span>{provider}</span>
+                <small className="mono">{model}</small>
+            </>
+        ),
+    },
+    { key: "calls", header: "Calls", className: "numeric", cell: ({ requests }) => formatCount(requests) },
+    {
+        key: "tokens",
+        header: "Tokens",
+        className: "numeric numeric--strong",
+        cell: ({ tokens }) => formatCount(tokens),
+    },
+    { key: "cost", header: "Cost", className: "numeric", cell: ({ costUsd }) => formatDollars(costUsd) },
+    {
+        key: "last-seen",
+        header: "Last seen",
+        className: "numeric",
+        cell: ({ lastSeen }) => <DateWithAge at={lastSeen} fallback="Unknown" />,
+    },
+];
+
+function UsageByCaller({ activity }: { activity: AsyncState<ActivityData> }) {
     return (
-        <table>
-            <thead>
-                <tr>
-                    <th>Caller</th>
-                    <th>Provider</th>
-                    <th>Calls</th>
-                    <th>Tokens</th>
-                    <th>Cost</th>
-                    <th>Last seen</th>
-                </tr>
-            </thead>
-            <tbody>
-                {usage.map(({ caller, costUsd, lastSeen, model, provider, requests, tokens }) => (
-                    <tr key={`${caller} ${provider} ${model}`}>
-                        <td data-label="Caller">{caller}</td>
-                        <td data-label="Provider">
-                            <span>{provider}</span>
-                            <small className="mono">{model}</small>
-                        </td>
-                        <td className="numeric" data-label="Calls">
-                            {formatCount(requests)}
-                        </td>
-                        <td className="numeric numeric--strong" data-label="Tokens">
-                            {formatCount(tokens)}
-                        </td>
-                        <td className="numeric" data-label="Cost">
-                            {formatDollars(costUsd)}
-                        </td>
-                        <td className="numeric" data-label="Last seen">
-                            <span>{formatDate(lastSeen, "Unknown")}</span>
-                            <small>{relativeTime(lastSeen - now)}</small>
-                        </td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
+        <Section id="activity" title="Activity by caller" aside={<span className="label">Last 30 days</span>}>
+            <div className="table-frame">
+                <AsyncSection
+                    state={activity}
+                    loading="Loading activity…"
+                    failure="Activity could not be loaded"
+                    empty={({ usage }) => usage.length === 0}
+                    emptyContent={
+                        <EmptyState
+                            title="No usage has been reported yet."
+                            hint="Model calls through the broker, and those omp clients report, are counted here."
+                        />
+                    }
+                >
+                    {({ usage }) => (
+                        <DataTable
+                            columns={USAGE_COLUMNS}
+                            rowKey={({ caller, model, provider }) => `${caller} ${provider} ${model}`}
+                            rows={usage}
+                        />
+                    )}
+                </AsyncSection>
+            </div>
+        </Section>
     );
 }
 
-function RecentRequests({ requests }: { requests: RecordedRequest[] }) {
+function RecentRequests({ activity }: { activity: AsyncState<ActivityData> }) {
     return (
-        <table>
-            <thead>
-                <tr>
-                    <th>Time</th>
-                    <th>Caller</th>
-                    <th>Request</th>
-                    <th>Status</th>
-                    <th>Duration</th>
-                </tr>
-            </thead>
-            <tbody>
-                {requests.map(({ at, caller, durationMs, id, method, node, path, status }) => (
-                    <tr key={id}>
-                        <td className="numeric" data-label="Time">
-                            {formatDate(at, "Unknown")}
-                        </td>
-                        <td data-label="Caller">
-                            <span>{caller}</span>
-                            {node && <small className="mono">{node}</small>}
-                        </td>
-                        <td className="mono" data-label="Request">
-                            {method} {path}
-                        </td>
-                        <td className="numeric" data-label="Status">
-                            {status}
-                        </td>
-                        <td className="numeric" data-label="Duration">
-                            {formatCount(durationMs)} ms
-                        </td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
+        <Section id="requests" title="Recent requests">
+            <div className="table-frame table-frame--scroll">
+                <AsyncSection
+                    state={activity}
+                    loading="Loading requests…"
+                    failure="Requests could not be loaded"
+                    empty={({ requests }) => requests.length === 0}
+                    emptyContent={
+                        <EmptyState title="No requests yet." hint="Every request to the broker will appear here." />
+                    }
+                >
+                    {({ requests }) => (
+                        <>
+                            <DataTable
+                                className="request-table"
+                                columns={recentRequestColumns}
+                                rowKey={({ id }) => id}
+                                rows={requests}
+                            />
+                            <a className="table-link" href={REQUESTS_PATH}>
+                                View all requests
+                            </a>
+                        </>
+                    )}
+                </AsyncSection>
+            </div>
+        </Section>
     );
 }
 
 export function Activity() {
-    const [activity, reload] = useAsyncData(getActivity);
-
-    useEffect(() => {
-        void reload();
-        const interval = setInterval(() => {
-            if (document.visibilityState === "visible") {
-                void reload();
-            }
-        }, REFRESH_INTERVAL_MS);
-        return () => clearInterval(interval);
-    }, [reload]);
-
+    const [activity] = useAsyncData(getActivity, REFRESH_INTERVAL_MS);
     return (
-        <section className="section" aria-labelledby="activity-heading">
-            <div className="section__head">
-                <h2 id="activity-heading">Activity by caller</h2>
-                <span className="label">Last 30 days</span>
-            </div>
-            <AsyncSection
-                state={activity}
-                loading={<output className="notice">Loading activity…</output>}
-                error={
-                    <p className="notice notice--error" role="alert">
-                        Activity is unavailable.
-                    </p>
-                }
-                empty={({ requests, usage }) => requests.length === 0 && usage.length === 0}
-                emptyContent={<p className="notice">No activity has been recorded yet.</p>}
-            >
-                {({ requests, usage }) => (
-                    <>
-                        {usage.length > 0 && (
-                            <div className="table-frame">
-                                <UsageByCaller usage={usage} />
-                            </div>
-                        )}
-                        <details className="recent-requests">
-                            <summary>Recent requests</summary>
-                            <div className="table-frame">
-                                <RecentRequests requests={requests} />
-                            </div>
-                        </details>
-                    </>
-                )}
-            </AsyncSection>
-        </section>
+        <>
+            <UsageByCaller activity={activity} />
+            <RecentRequests activity={activity} />
+        </>
     );
 }

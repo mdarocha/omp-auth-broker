@@ -4,11 +4,10 @@ import { createHash } from "node:crypto";
 import { logger } from "@oh-my-pi/pi-utils";
 import { logIncomingRequest } from "./request-log";
 import { resolveUsedFraction } from "@oh-my-pi/pi-ai/usage";
+import { USAGE_WINDOW_MS } from "./activity";
 import type { UsageApiSettings } from "./settings";
 import type { UsageReport } from "@oh-my-pi/pi-ai/usage";
 
-const CLIENT_USAGE_DAYS = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const ACCOUNT_KEY_LENGTH = 8;
 
 function toIsoTime(epochMs: number | undefined): string | null {
@@ -53,7 +52,7 @@ function describeLimits(report: UsageReport) {
 
 function summarizeClients(storage: AuthStorage) {
     const totals = new Map<string, { costUsd: number; requests: number; tokens: number }>();
-    const { clients } = storage.usage.clientSummary(Date.now() - CLIENT_USAGE_DAYS * DAY_MS);
+    const { clients } = storage.usage.clientSummary(Date.now() - USAGE_WINDOW_MS);
     for (const usage of clients.flatMap(({ providers }) => providers)) {
         const total = totals.get(usage.provider) ?? { costUsd: 0, requests: 0, tokens: 0 };
         total.costUsd += usage.costUsd;

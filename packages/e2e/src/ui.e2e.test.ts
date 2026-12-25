@@ -122,7 +122,7 @@ test("connects and removes a mock provider through the browser UI", async () => 
                 cause: error,
             });
         });
-        const accountsTable = page.getByRole("table");
+        const accountsTable = page.getByRole("region", { name: "Accounts" }).getByRole("table");
         await accountsTable.waitFor({ state: "visible", timeout: INITIAL_RENDER_TIMEOUT_MS });
         await accountsTable
             .getByRole("columnheader", { name: "Provider" })

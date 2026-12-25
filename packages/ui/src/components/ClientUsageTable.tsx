@@ -1,72 +1,70 @@
-import { formatDate, relativeTime } from "../lib/format";
-import type { ClientUsage } from "../api/types";
-import { useNow } from "../lib/useNow";
+import type { ClientProviderUsage, ClientUsage } from "../api/types";
+import type { Column } from "./DataTable";
+import { DataTable } from "./DataTable";
+import { DateWithAge } from "./DateWithAge";
+import { formatCount } from "../lib/format";
 
-const number = new Intl.NumberFormat("en-US");
-
-interface ClientUsageTableProps {
-    clients: ClientUsage[];
+function total({ providers }: ClientUsage, count: (usage: ClientProviderUsage) => number): string {
+    return formatCount(providers.reduce((sum, usage) => sum + count(usage), 0));
 }
 
-export function ClientUsageTable({ clients }: ClientUsageTableProps) {
-    const now = useNow();
-    return (
-        <table>
-            <thead>
-                <tr>
-                    <th>Client</th>
-                    <th>Providers</th>
-                    <th>Calls</th>
-                    <th>Input</th>
-                    <th>Output</th>
-                    <th>Cache</th>
-                    <th>Total tokens</th>
-                    <th>Last seen</th>
-                </tr>
-            </thead>
-            <tbody>
-                {clients.map((client) => {
-                    const totals = client.providers.reduce(
-                        (sum, item) => ({
-                            requests: sum.requests + item.requests,
-                            input: sum.input + item.inputTokens,
-                            output: sum.output + item.outputTokens,
-                            cache: sum.cache + item.cacheReadTokens + item.cacheWriteTokens,
-                        }),
-                        { requests: 0, input: 0, output: 0, cache: 0 },
-                    );
-                    return (
-                        <tr key={client.installId}>
-                            <td data-label="Client">
-                                <span>{client.hostname || "Unnamed client"}</span>
-                                <small className="mono">{client.installId}</small>
-                            </td>
-                            <td data-label="Providers">
-                                {client.providers.map((item) => item.provider).join(", ") || "—"}
-                            </td>
-                            <td className="numeric" data-label="Calls">
-                                {number.format(totals.requests)}
-                            </td>
-                            <td className="numeric" data-label="Input">
-                                {number.format(totals.input)}
-                            </td>
-                            <td className="numeric" data-label="Output">
-                                {number.format(totals.output)}
-                            </td>
-                            <td className="numeric" data-label="Cache">
-                                {number.format(totals.cache)}
-                            </td>
-                            <td className="numeric numeric--strong" data-label="Total tokens">
-                                {number.format(totals.input + totals.output + totals.cache)}
-                            </td>
-                            <td className="numeric" data-label="Last seen">
-                                <span>{formatDate(client.lastSeen, "Unknown")}</span>
-                                <small>{relativeTime(client.lastSeen - now)}</small>
-                            </td>
-                        </tr>
-                    );
-                })}
-            </tbody>
-        </table>
-    );
+function cacheTokens({ cacheReadTokens, cacheWriteTokens }: ClientProviderUsage): number {
+    return cacheReadTokens + cacheWriteTokens;
+}
+
+function allTokens(usage: ClientProviderUsage): number {
+    return usage.inputTokens + usage.outputTokens + cacheTokens(usage);
+}
+
+const COLUMNS: Column<ClientUsage>[] = [
+    {
+        key: "client",
+        header: "Client",
+        cell: ({ hostname, installId }) => (
+            <>
+                <span>{hostname || "Unnamed client"}</span>
+                <small className="mono">{installId}</small>
+            </>
+        ),
+    },
+    {
+        key: "providers",
+        header: "Providers",
+        cell: ({ providers }) => providers.map(({ provider }) => provider).join(", ") || "—",
+    },
+    {
+        key: "calls",
+        header: "Calls",
+        className: "numeric",
+        cell: (client) => total(client, ({ requests }) => requests),
+    },
+    {
+        key: "input",
+        header: "Input",
+        className: "numeric",
+        cell: (client) => total(client, ({ inputTokens }) => inputTokens),
+    },
+    {
+        key: "output",
+        header: "Output",
+        className: "numeric",
+        cell: (client) => total(client, ({ outputTokens }) => outputTokens),
+    },
+    { key: "cache", header: "Cache", className: "numeric", cell: (client) => total(client, cacheTokens) },
+    {
+        key: "total",
+        header: "Total tokens",
+        className: "numeric numeric--strong",
+        cell: (client) => total(client, allTokens),
+    },
+    {
+        key: "last-seen",
+        header: "Last seen",
+        className: "numeric",
+        cell: ({ lastSeen }) => <DateWithAge at={lastSeen} fallback="Unknown" />,
+    },
+];
+
+export function ClientUsageTable({ clients }: { clients: ClientUsage[] }) {
+    return <DataTable columns={COLUMNS} rowKey={({ installId }) => installId} rows={clients} />;
 }

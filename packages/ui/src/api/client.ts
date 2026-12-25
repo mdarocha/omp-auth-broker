@@ -4,6 +4,8 @@ import type {
     LoginStartResult,
     LoginStatusResult,
     Provider,
+    RequestFacets,
+    RequestPage,
     Snapshot,
     Usage,
     Version,
@@ -14,7 +16,10 @@ import {
     disabledProvidersSchema,
     loginStartResultSchema,
     loginStatusResultSchema,
+    okSchema,
     providersSchema,
+    requestFacetsSchema,
+    requestPageSchema,
     snapshotSchema,
     usageSchema,
     versionSchema,
@@ -77,6 +82,10 @@ async function fetchJson<T>(path: string, schema: ResponseSchema<T>, init?: Requ
     return result.data;
 }
 
+function postInit(body: unknown): RequestInit {
+    return { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } };
+}
+
 export async function getProviders(): Promise<Provider[]> {
     return fetchJson("/api/providers", providersSchema);
 }
@@ -101,16 +110,21 @@ export async function getActivity(): Promise<Activity> {
     return fetchJson("/api/activity", activitySchema);
 }
 
+export async function getRequests(query: URLSearchParams): Promise<RequestPage> {
+    return fetchJson(`/api/requests?${query.toString()}`, requestPageSchema);
+}
+
+export async function getRequestFacets(): Promise<RequestFacets> {
+    return fetchJson("/api/requests/facets", requestFacetsSchema);
+}
+
 export async function getVersion(): Promise<Version> {
     return fetchJson("/api/version", versionSchema);
 }
 
 export async function startLogin({ id, riskWarning }: Provider): Promise<LoginStartResult> {
-    return fetchJson("/api/login", loginStartResultSchema, {
-        method: "POST",
-        body: JSON.stringify({ provider: id, ...(riskWarning ? { acceptRisk: true } : {}) }),
-        headers: { "content-type": "application/json" },
-    });
+    const body = { provider: id, ...(riskWarning ? { acceptRisk: true } : {}) };
+    return fetchJson("/api/login", loginStartResultSchema, postInit(body));
 }
 
 export async function getLoginStatus(sessionId: string): Promise<LoginStatusResult> {
@@ -118,27 +132,11 @@ export async function getLoginStatus(sessionId: string): Promise<LoginStatusResu
 }
 
 export async function submitLoginCode(sessionId: string, code: string): Promise<void> {
-    const response = await fetch(`/api/login/${encodeURIComponent(sessionId)}/code`, {
-        method: "POST",
-        body: JSON.stringify({ code }),
-        headers: { "content-type": "application/json" },
-    });
-    if (!response.ok) {
-        const detail = await extractErrorDetail(response);
-        throw new Error(detail);
-    }
+    await fetchJson(`/api/login/${encodeURIComponent(sessionId)}/code`, okSchema, postInit({ code }));
 }
 
-async function postProvider(path: string, providerId: string, accountId?: number): Promise<void> {
-    const response = await fetch(path, {
-        method: "POST",
-        body: JSON.stringify({ id: accountId, provider: providerId }),
-        headers: { "content-type": "application/json" },
-    });
-    if (!response.ok) {
-        const detail = await extractErrorDetail(response);
-        throw new Error(detail);
-    }
+async function postProvider(path: string, provider: string, id?: number): Promise<void> {
+    await fetchJson(path, okSchema, postInit({ id, provider }));
 }
 
 export async function removeAccount({ id, provider }: Credential): Promise<void> {

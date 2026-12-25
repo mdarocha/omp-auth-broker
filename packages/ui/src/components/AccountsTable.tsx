@@ -1,39 +1,92 @@
-import { AccountRow } from "./AccountRow";
-import type { Snapshot } from "../api/types";
+import type { Credential, Snapshot } from "../api/types";
+import { accountName } from "../lib/account";
+import type { Column } from "./DataTable";
+import { DataTable } from "./DataTable";
+import { DateWithAge } from "./DateWithAge";
+import { Icon } from "./Icon";
+import powerOff from "lucide-static/icons/power-off.svg" with { type: "text" };
+import { ProviderName } from "./ProviderName";
+import { relativeTime } from "../lib/format";
+import { StatusBadge } from "./StatusBadge";
+import trash from "lucide-static/icons/trash-2.svg" with { type: "text" };
 import { useVault } from "../state/VaultContext";
 
-interface AccountsTableProps {
-    snapshot: Snapshot;
+function AccountStatus({ account }: { account: Credential }) {
+    return account.disabled || account.credential.disabled ? (
+        <StatusBadge
+            kind="disabled"
+            label="Disabled"
+            explanation="This credential is disabled and will not be used to serve requests."
+        />
+    ) : (
+        <StatusBadge
+            kind="active"
+            label="Active"
+            explanation="This credential is healthy and available to serve requests."
+        />
+    );
 }
 
-export function AccountsTable({ snapshot }: AccountsTableProps) {
+function AccountActions({ account }: { account: Credential }) {
     const { changing, removeAccount, setProviderDisabled } = useVault();
+    const isChanging = changing === account.provider;
     return (
-        <table>
-            <thead>
-                <tr>
-                    <th>Provider</th>
-                    <th>Identity</th>
-                    <th>Type</th>
-                    <th>Status</th>
-                    <th>Expires</th>
-                    <th>Refresh in</th>
-                    <th>
-                        <span className="sr-only">Actions</span>
-                    </th>
-                </tr>
-            </thead>
-            <tbody>
-                {snapshot.credentials.map((entry) => (
-                    <AccountRow
-                        key={entry.id}
-                        credential={entry}
-                        changing={changing === entry.provider}
-                        onDisable={() => void setProviderDisabled(entry.provider, true)}
-                        onRemove={() => void removeAccount(entry)}
-                    />
-                ))}
-            </tbody>
-        </table>
+        <>
+            <button
+                className="icon-button"
+                type="button"
+                disabled={isChanging}
+                onClick={() => void setProviderDisabled(account.provider, true)}
+                aria-label="Disable provider"
+                title="Disable provider"
+            >
+                <Icon svg={powerOff} />
+            </button>
+            <button
+                className="icon-button icon-button--danger"
+                type="button"
+                disabled={isChanging}
+                onClick={() => void removeAccount(account)}
+                aria-label="Remove"
+                title="Remove"
+            >
+                <Icon svg={trash} />
+            </button>
+        </>
     );
+}
+
+const COLUMNS: Column<Credential>[] = [
+    {
+        key: "provider",
+        header: "Provider",
+        className: "provider-cell",
+        cell: ({ provider }) => <ProviderName providerId={provider} />,
+    },
+    { key: "identity", header: "Identity", cell: accountName },
+    { key: "type", header: "Type", className: "mono", cell: ({ credential }) => credential.type.replace("_", " ") },
+    { key: "status", header: "Status", cell: (account) => <AccountStatus account={account} /> },
+    {
+        key: "expires",
+        header: "Expires",
+        className: "numeric",
+        cell: ({ credential }) => <DateWithAge at={credential.expires} fallback="No expiry" />,
+    },
+    {
+        key: "refresh",
+        header: "Refresh in",
+        className: "numeric",
+        cell: ({ rotatesInMs }) => (rotatesInMs === null ? "—" : relativeTime(rotatesInMs)),
+    },
+    {
+        key: "actions",
+        header: "Actions",
+        isHeaderHidden: true,
+        className: "action-cell",
+        cell: (account) => <AccountActions account={account} />,
+    },
+];
+
+export function AccountsTable({ snapshot }: { snapshot: Snapshot }) {
+    return <DataTable columns={COLUMNS} rowKey={({ id }) => id} rows={snapshot.credentials} />;
 }

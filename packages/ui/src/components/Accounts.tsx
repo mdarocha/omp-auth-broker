@@ -16,17 +16,9 @@ export function Accounts() {
             <div className="table-frame">
                 <AsyncSection
                     state={snapshot}
-                    loading={<output className="notice">Reading the shared vault…</output>}
-                    error={
-                        <div className="state-block">
-                            <p className="notice notice--error" role="alert">
-                                Accounts could not be loaded: {snapshot.phase === "error" ? snapshot.message : ""}
-                            </p>
-                            <button className="button button--secondary" type="button" onClick={reloadSnapshot}>
-                                Try again
-                            </button>
-                        </div>
-                    }
+                    loading="Reading the shared vault…"
+                    failure="Accounts could not be loaded"
+                    onRetry={reloadSnapshot}
                     empty={(data) => data.credentials.length === 0}
                     emptyContent={
                         <div className="empty-state">

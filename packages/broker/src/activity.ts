@@ -2,32 +2,49 @@ import { chmod, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getConfigRootDir, logger } from "@oh-my-pi/pi-utils";
 import type { Caller } from "./identity";
+import { createRequestQueries } from "./request-queries";
 import { Database } from "bun:sqlite";
 import { errorMessage } from "./http";
 import type { ObservedUsageEntry } from "@oh-my-pi/pi-ai/usage";
+import type { RequestQueries } from "./request-queries";
 
-export const ACTIVITY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+/** How far back usage counts, for totals and for ACL limits. */
+export const USAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 const ACTIVITY_FILE_NAME = "auth-broker.activity.db";
-const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
-const RECENT_REQUEST_COUNT = 100;
+const MAX_DATABASE_BYTES = 64 * 1024 * 1024;
+const TRIM_INTERVAL_MS = 60 * 60 * 1000;
 const OWNER_ONLY = 0o600;
 const UNIDENTIFIED = "unidentified";
 
-const SCHEMA = `
+/** Applied in order; `user_version` counts the ones a database already has. */
+const MIGRATIONS = [
+    `
 CREATE TABLE IF NOT EXISTS requests (
     at INTEGER NOT NULL, caller TEXT NOT NULL, node TEXT, method TEXT NOT NULL, path TEXT NOT NULL,
     status INTEGER NOT NULL, duration_ms INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS requests_at ON requests (at);
-CREATE INDEX IF NOT EXISTS requests_caller ON requests (caller, at);
 CREATE TABLE IF NOT EXISTS usage (
     at INTEGER NOT NULL, caller TEXT NOT NULL, node TEXT, provider TEXT NOT NULL, model TEXT NOT NULL,
     requests INTEGER NOT NULL, tokens INTEGER NOT NULL, cost_usd REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS usage_at ON usage (at);
 CREATE INDEX IF NOT EXISTS usage_caller ON usage (caller, at);
-`;
+`,
+    // VACUUM renumbers rows without an explicit key, and a streaming request is updated by its id once it ends.
+    `
+ALTER TABLE requests RENAME TO old_requests;
+CREATE TABLE requests (
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, caller TEXT NOT NULL, node TEXT, method TEXT NOT NULL,
+    path TEXT NOT NULL, status INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+    provider TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL
+);
+INSERT INTO requests (at, caller, node, method, path, status, duration_ms)
+    SELECT at, caller, node, method, path, status, duration_ms FROM old_requests ORDER BY at, rowid;
+DROP TABLE old_requests;
+CREATE INDEX requests_caller ON requests (caller);
+`,
+];
 
 export interface UsageTotal {
     costUsd: number;
@@ -42,26 +59,20 @@ export interface CallerUsage extends UsageTotal {
     model: string;
 }
 
-export interface RecordedRequest {
-    id: number;
-    at: number;
-    caller: string;
+interface AnsweredRequest {
     durationMs: number;
     method: string;
-    node: string | null;
     path: string;
     status: number;
 }
 
-/** What each caller did in the last 30 days. */
-export interface ActivityLog {
+/** Every request the broker answered, and the usage reported to it. Never holds prompts, replies or credentials. */
+export interface ActivityLog extends RequestQueries {
     close: () => void;
-    /** Newest first. Covers every caller unless one is named. */
-    recentRequests: (caller?: string) => RecordedRequest[];
-    recordRequest: (
-        caller: Caller | undefined,
-        request: Pick<RecordedRequest, "durationMs" | "method" | "path" | "status">,
-    ) => void;
+    /** Adds what an inference request used, which is only known once its reply has ended. */
+    recordModelCall: (requestId: number, entry: ObservedUsageEntry, durationMs: number) => void;
+    /** Returns the id of the recorded request. */
+    recordRequest: (caller: Caller | undefined, request: AnsweredRequest) => number | undefined;
     recordUsage: (caller: Caller, entries: ObservedUsageEntry[]) => void;
     /** Usage per provider and model, most tokens first. Covers every caller unless one is named. */
     usageByCaller: (caller?: string) => CallerUsage[];
@@ -73,41 +84,81 @@ function count(value: number): number {
     return Math.max(0, value);
 }
 
+function promptTokens(entry: ObservedUsageEntry): number {
+    return count(entry.inputTokens) + count(entry.cacheReadTokens) + count(entry.cacheWriteTokens);
+}
+
+function readPragma(database: Database, name: string): number {
+    return Number(database.query(`PRAGMA ${name}`).values()[0]?.[0]);
+}
+
+function migrate(database: Database): void {
+    const applied = readPragma(database, "user_version");
+    database.transaction(() => {
+        for (const migration of MIGRATIONS.slice(applied)) {
+            database.run(migration);
+        }
+        database.run(`PRAGMA user_version = ${MIGRATIONS.length}`);
+    })();
+}
+
 async function openDatabase(): Promise<Database> {
     const path = join(getConfigRootDir(), ACTIVITY_FILE_NAME);
     await mkdir(dirname(path), { recursive: true });
     const database = new Database(path, { create: true, strict: true });
     await chmod(path, OWNER_ONLY);
     database.run("PRAGMA journal_mode = WAL");
+    // Writes would otherwise block every request on a disk sync. Only a power loss can cost the last records.
+    database.run("PRAGMA synchronous = NORMAL");
     database.run("PRAGMA busy_timeout = 5000");
-    database.run(SCHEMA);
+    migrate(database);
     return database;
 }
 
 /** Losing a record must not fail the request it describes, nor crash the broker from a timer. */
-function attempt(action: string, write: () => unknown): void {
+function attempt<T>(action: string, write: () => T): T | undefined {
     try {
-        write();
+        return write();
     } catch (error) {
         logger.error(`could not ${action}`, { error: errorMessage(error) });
+        return undefined;
     }
 }
 
-function schedulePruning(database: Database): () => void {
-    const prune = (): void => {
-        const cutoff = Date.now() - ACTIVITY_RETENTION_MS;
-        database.query("DELETE FROM requests WHERE at < $cutoff").run({ cutoff });
-        database.query("DELETE FROM usage WHERE at < $cutoff").run({ cutoff });
-    };
-    prune();
-    const timer = setInterval(() => attempt("prune old activity", prune), PRUNE_INTERVAL_MS);
-    timer.unref();
-    return () => clearInterval(timer);
+function usedBytes(database: Database): number {
+    const usedPages = readPragma(database, "page_count") - readPragma(database, "freelist_count");
+    return usedPages * readPragma(database, "page_size");
 }
 
-function createWriters(database: Database): Pick<ActivityLog, "recordRequest" | "recordUsage"> {
+/**
+ * Once the database outgrows `maxBytes`, drops its oldest requests, a quarter at a time, and shrinks the file.
+ * Usage inside the window stays whatever the size, because losing it would hand back spent budgets.
+ */
+function trim(database: Database, maxBytes: number): void {
+    if (usedBytes(database) <= maxBytes) {
+        return;
+    }
+
+    database.query("DELETE FROM usage WHERE at < $cutoff").run({ cutoff: Date.now() - USAGE_WINDOW_MS });
+    const deleteOldest = database.query(
+        `DELETE FROM requests WHERE id <=
+         (SELECT id FROM requests ORDER BY id LIMIT 1 OFFSET (SELECT COUNT(*) / 4 FROM requests))`,
+    );
+    while (usedBytes(database) > maxBytes && deleteOldest.run().changes > 0) {
+        // Each pass deletes; the condition measures.
+    }
+    database.run("VACUUM");
+    database.run("PRAGMA wal_checkpoint(TRUNCATE)");
+}
+
+function createWriters(database: Database): Pick<ActivityLog, "recordModelCall" | "recordRequest" | "recordUsage"> {
     const insertRequest = database.query(
-        "INSERT INTO requests VALUES ($at, $caller, $node, $method, $path, $status, $durationMs)",
+        `INSERT INTO requests (at, caller, node, method, path, status, duration_ms)
+         VALUES ($at, $caller, $node, $method, $path, $status, $durationMs)`,
+    );
+    const updateRequest = database.query(
+        `UPDATE requests SET provider = $provider, model = $model, input_tokens = $inputTokens,
+         output_tokens = $outputTokens, cost_usd = $costUsd, duration_ms = $durationMs WHERE id = $id`,
     );
     const insertUsage = database.query(
         "INSERT INTO usage VALUES ($at, $caller, $node, $provider, $model, $requests, $tokens, $costUsd)",
@@ -123,34 +174,39 @@ function createWriters(database: Database): Pick<ActivityLog, "recordRequest" | 
                 node: caller.node ?? null,
                 provider: entry.provider,
                 requests: count(entry.requests),
-                tokens:
-                    count(entry.inputTokens) +
-                    count(entry.outputTokens) +
-                    count(entry.cacheReadTokens) +
-                    count(entry.cacheWriteTokens),
+                tokens: promptTokens(entry) + count(entry.outputTokens),
             });
         }
     });
 
     return {
+        recordModelCall: (id, entry, durationMs) =>
+            void attempt("record a model call", () =>
+                updateRequest.run({
+                    costUsd: entry.costUsd,
+                    durationMs,
+                    id,
+                    inputTokens: promptTokens(entry),
+                    model: entry.model,
+                    outputTokens: entry.outputTokens,
+                    provider: entry.provider,
+                }),
+            ),
         recordRequest: (caller, request) =>
-            attempt("record a request", () =>
-                insertRequest.run({
+            attempt("record a request", () => {
+                const { lastInsertRowid } = insertRequest.run({
                     ...request,
                     at: Date.now(),
                     caller: caller?.id ?? UNIDENTIFIED,
                     node: caller?.node ?? null,
-                }),
-            ),
+                });
+                return Number(lastInsertRowid);
+            }),
         recordUsage: (caller, entries) => attempt("record usage", () => insertEntries(caller, entries)),
     };
 }
 
-function createReaders(database: Database): Pick<ActivityLog, "recentRequests" | "usageByCaller" | "usageSince"> {
-    const selectRequests = database.query<RecordedRequest, { caller: string | null; limit: number }>(
-        `SELECT rowid AS id, at, caller, node, method, path, status, duration_ms AS durationMs FROM requests
-         WHERE $caller IS NULL OR caller = $caller ORDER BY at DESC, rowid DESC LIMIT $limit`,
-    );
+function createUsageQueries(database: Database): Pick<ActivityLog, "usageByCaller" | "usageSince"> {
     const selectUsage = database.query<CallerUsage, { caller: string | null; since: number }>(
         `SELECT caller, provider, model, SUM(requests) AS requests, SUM(tokens) AS tokens,
                 SUM(cost_usd) AS costUsd, MAX(at) AS lastSeen
@@ -163,21 +219,24 @@ function createReaders(database: Database): Pick<ActivityLog, "recentRequests" |
     );
 
     return {
-        recentRequests: (caller) => selectRequests.all({ caller: caller ?? null, limit: RECENT_REQUEST_COUNT }),
-        usageByCaller: (caller) =>
-            selectUsage.all({ caller: caller ?? null, since: Date.now() - ACTIVITY_RETENTION_MS }),
+        usageByCaller: (caller) => selectUsage.all({ caller: caller ?? null, since: Date.now() - USAGE_WINDOW_MS }),
         usageSince: (caller, since) => selectTotals.all({ caller, since }),
     };
 }
 
-export async function openActivityLog(): Promise<ActivityLog> {
+export async function openActivityLog(maxBytes = MAX_DATABASE_BYTES): Promise<ActivityLog> {
     const database = await openDatabase();
-    const stopPruning = schedulePruning(database);
+    const trimNow = (): void => attempt("trim the activity log", () => trim(database, maxBytes));
+    trimNow();
+    const timer = setInterval(trimNow, TRIM_INTERVAL_MS);
+    timer.unref();
+
     return {
-        ...createReaders(database),
+        ...createRequestQueries(database),
+        ...createUsageQueries(database),
         ...createWriters(database),
         close: () => {
-            stopPruning();
+            clearInterval(timer);
             database.close();
         },
     };

@@ -8,7 +8,7 @@ interface RequestLogFields {
     status?: number;
 }
 
-function elapsedMs(startedAt: number): number {
+export function elapsedMs(startedAt: number): number {
     return Math.round(performance.now() - startedAt);
 }
 

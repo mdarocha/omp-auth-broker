@@ -173,6 +173,8 @@ export const loginStatusResultSchema = z
 
 export type LoginStatusResult = z.infer<typeof loginStatusResultSchema>;
 
+export const okSchema = z.object({ ok: z.boolean() }).passthrough();
+
 export const versionSchema = z
     .object({
         commit: z.string(),
@@ -223,16 +225,35 @@ export const recordedRequestSchema = z
     .object({
         at: z.number(),
         caller: z.string(),
+        costUsd: z.number().nullable(),
+        /** How many alike requests this one stands for, among the recent requests. */
+        count: z.number().optional(),
         durationMs: z.number(),
         id: z.number(),
+        inputTokens: z.number().nullable(),
         method: z.string(),
+        model: z.string().nullable(),
         node: z.string().nullable(),
+        outputTokens: z.number().nullable(),
         path: z.string(),
+        provider: z.string().nullable(),
         status: z.number(),
     })
     .passthrough();
 
 export type RecordedRequest = z.infer<typeof recordedRequestSchema>;
+
+export const requestPageSchema = z
+    .object({ requests: z.array(recordedRequestSchema), total: z.number() })
+    .passthrough();
+
+export type RequestPage = z.infer<typeof requestPageSchema>;
+
+export const requestFacetsSchema = z
+    .object({ callers: z.array(z.string()), models: z.array(z.string()), paths: z.array(z.string()) })
+    .passthrough();
+
+export type RequestFacets = z.infer<typeof requestFacetsSchema>;
 
 export const activitySchema = z
     .object({

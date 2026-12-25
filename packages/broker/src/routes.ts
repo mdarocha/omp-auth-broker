@@ -15,63 +15,54 @@ import { isRecord, json, readJsonBody } from "./http";
 import type { LoginSession, LoginStartResult } from "./login-session";
 import type { Caller } from "./identity";
 import type { ControlContext } from "./control";
+import type { EndpointTable } from "./endpoint";
 import { getBuildCommit } from "./build-info";
+import { USAGE_WINDOW_MS } from "./activity";
 
 const REMOVED_CAUSE = "removed via web ui";
+/** Matches no recorded caller. */
+const NOBODY = "";
 
-export function buildControlRoutes(context: ControlContext) {
+export function controlEndpoints(context: ControlContext): EndpointTable {
     return {
-        "/api/activity": {
-            GET: (_request: Request, caller?: Caller) => activityRoute(context, caller),
+        "/api/activity": { GET: { audience: "everyone", handle: (_, caller) => activityRoute(context, caller) } },
+        "/api/login": { POST: { handle: (request) => loginRoute(request, context) } },
+        "/api/login/:id/code": { POST: { handle: (request) => loginCodeRoute(request, context) } },
+        "/api/login/:id/status": { GET: { handle: (request) => loginStatusRoute(request, context) } },
+        "/api/logout": { POST: { handle: (request) => logoutRoute(request, context) } },
+        "/api/providers": { GET: { handle: providersRoute } },
+        "/api/providers/disable": { POST: { handle: (request) => setProviderDisabledRoute(request, context, true) } },
+        "/api/providers/disabled": { GET: { handle: () => json(context.policy.disabledProviders()) } },
+        "/api/providers/enable": { POST: { handle: (request) => setProviderDisabledRoute(request, context, false) } },
+        "/api/requests": {
+            GET: {
+                audience: "everyone",
+                handle: ({ url }, caller) =>
+                    json(context.activity.findRequests(new URL(url).searchParams, visibleCaller(context, caller))),
+            },
         },
-        "/api/login": {
-            POST: (request: Request) => loginRoute(request, context),
+        "/api/requests/facets": {
+            GET: {
+                audience: "everyone",
+                handle: (_, caller) => json(context.activity.requestFacets(visibleCaller(context, caller))),
+            },
         },
-        "/api/login/:id/code": {
-            POST: (request: Bun.BunRequest<"/api/login/:id/code">) => loginCodeRoute(request, context),
-        },
-        "/api/login/:id/status": {
-            GET: (request: Bun.BunRequest<"/api/login/:id/status">) => loginStatusRoute(request, context),
-        },
-        "/api/logout": {
-            POST: (request: Request) => logoutRoute(request, context),
-        },
-        "/api/providers": {
-            GET: providersRoute,
-        },
-        "/api/providers/disable": {
-            POST: (request: Request) => setProviderDisabledRoute(request, context, true),
-        },
-        "/api/providers/disabled": {
-            GET: () => json(context.policy.disabledProviders()),
-        },
-        "/api/providers/enable": {
-            POST: (request: Request) => setProviderDisabledRoute(request, context, false),
-        },
-        "/api/snapshot": {
-            GET: () => snapshotRoute(context),
-        },
-        "/api/usage": {
-            GET: () => usageRoute(context),
-        },
-        "/api/version": {
-            GET: versionRoute,
-        },
-        "/api/whoami": {
-            GET: (_request: Request, caller?: Caller) => whoamiRoute(context, caller),
-        },
+        "/api/snapshot": { GET: { handle: () => snapshotRoute(context) } },
+        "/api/usage": { GET: { handle: () => usageRoute(context) } },
+        "/api/version": { GET: { audience: "everyone", handle: versionRoute } },
+        "/api/whoami": { GET: { audience: "everyone", handle: (_, caller) => whoamiRoute(context, caller) } },
     };
 }
 
-/** Admins see every caller; anyone else sees only their own activity. */
-function activityRoute({ access, activity }: ControlContext, caller?: Caller): Response {
-    const { admin } = access.evaluate(caller);
-    if (!admin && !caller) {
-        return json({ requests: [], usage: [] });
-    }
+/** Whose activity to show: everyone's (`undefined`) to admins, their own to others, and nobody's without an identity. */
+function visibleCaller({ access }: ControlContext, caller?: Caller): string | undefined {
+    return access.evaluate(caller).admin ? undefined : (caller?.id ?? NOBODY);
+}
 
-    const id = admin ? undefined : caller?.id;
-    return json({ requests: activity.recentRequests(id), usage: activity.usageByCaller(id) });
+function activityRoute(context: ControlContext, caller?: Caller): Response {
+    const { activity } = context;
+    const visible = visibleCaller(context, caller);
+    return json({ requests: activity.recentRequests(visible), usage: activity.usageByCaller(visible) });
 }
 
 function whoamiRoute({ access }: ControlContext, caller?: Caller): Response {
@@ -131,8 +122,8 @@ function isClientsPayload(value: unknown): value is ClientsPayload {
     return isRecord(value) && "clients" in value;
 }
 
-async function fetchUsageSnapshot(context: ControlContext): Promise<Response> {
-    const sinceMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+async function usageRoute(context: ControlContext): Promise<Response> {
+    const sinceMs = Date.now() - USAGE_WINDOW_MS;
     const [usageResponse, clientsResponse] = await Promise.all([
         fetchBroker(context.brokerBase, "/v1/usage"),
         fetchBroker(context.brokerBase, `/v1/usage/clients?sinceMs=${sinceMs}`),
@@ -152,10 +143,6 @@ async function fetchUsageSnapshot(context: ControlContext): Promise<Response> {
         generatedAt: usagePayload.generatedAt,
         reports: usagePayload.reports,
     });
-}
-
-async function usageRoute(context: ControlContext): Promise<Response> {
-    return fetchUsageSnapshot(context);
 }
 
 function startLoginFlow(context: ControlContext, provider: OAuthProviderId): Promise<LoginStartResult> {
@@ -204,7 +191,7 @@ async function loginRoute(request: Request, context: ControlContext): Promise<Re
     return json(await startLoginFlow(context, provider));
 }
 
-function loginStatusRoute(request: Bun.BunRequest<"/api/login/:id/status">, context: ControlContext): Response {
+function loginStatusRoute(request: Bun.BunRequest, context: ControlContext): Response {
     const session = context.sessions.get(request.params.id);
     if (!session) {
         return json({ error: "Login session not found" }, 404);
@@ -218,7 +205,7 @@ function loginStatusRoute(request: Bun.BunRequest<"/api/login/:id/status">, cont
 }
 
 async function readLoginCodeSubmission(
-    request: Bun.BunRequest<"/api/login/:id/code">,
+    request: Bun.BunRequest,
     context: ControlContext,
 ): Promise<{ code: string; session: LoginSession } | Response> {
     const session = context.sessions.get(request.params.id);
@@ -237,10 +224,7 @@ async function readLoginCodeSubmission(
     return { code: body.code.trim(), session };
 }
 
-async function loginCodeRoute(
-    request: Bun.BunRequest<"/api/login/:id/code">,
-    context: ControlContext,
-): Promise<Response> {
+async function loginCodeRoute(request: Bun.BunRequest, context: ControlContext): Promise<Response> {
     const submission = await readLoginCodeSubmission(request, context);
     if (submission instanceof Response) {
         return submission;

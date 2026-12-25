@@ -13,9 +13,13 @@ Without an [ACL](#access-control), anyone who can reach the service can use the 
 
 ## Web UI and vault
 
-Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports per-credential provider limits and per-client request and token totals for the last 30 days. Activity by caller shows usage per Tailscale identity and the latest 100 requests.
+Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports per-credential provider limits and per-client request and token totals for the last 30 days. Activity by caller shows usage per Tailscale identity.
 
 ![The auth broker UI showing connected accounts and usage](docs/screenshots/overview.png)
+
+Recent requests shows the latest 20 requests to the broker, inference included, with repeated ones folded into one row. View all requests opens the whole log at `/requests`, where you can search, filter, sort and page through it. The URL keeps the current view, so you can bookmark it.
+
+![The requests page listing requests with their model, caller, tokens, cost and status](docs/screenshots/requests.png)
 
 Add provider opens a picker listing every registered OAuth provider. OAuth login is available only through the UI's `/api/login`, never through `/v1`. Providers that omp marks as an account risk ask for confirmation first.
 
@@ -173,12 +177,17 @@ The [LAN usage API](#usage-on-the-lan-and-in-home-assistant) has no identities a
 
 ### Activity
 
-The broker keeps 30 days of requests and reported usage in `auth-broker.activity.db`, next to the vault's `agent` directory, with or without an ACL. It stores the caller, node name, path, status, provider, model and counts, but no prompts or credentials.
+The broker records every request and the reported usage in `auth-broker.activity.db`, next to the vault's `agent` directory, with or without an ACL. It stores the caller, node name, path, status, duration, provider, model, token counts and cost, but no prompts, replies or credentials.
+
+Nothing is deleted until the database outgrows 64 MiB, which is several hundred thousand requests. The broker checks hourly, then drops the oldest requests and usage older than 30 days.
 
 ```sh
 curl https://broker.your-tailnet.ts.net/api/whoami    # your identity, grants and limits
 curl https://broker.your-tailnet.ts.net/api/activity  # usage per caller, latest requests
+curl 'https://broker.your-tailnet.ts.net/api/requests?status=4&hours=24'  # refused in the last day
 ```
+
+`/api/requests` takes `search`, `caller`, `path`, `model`, `status` (the first digit), `hours`, `sort`, `order`, `page` and `size`, the same parameters as the `/requests` page.
 
 Callers without `broker:admin` see only their own activity.
 

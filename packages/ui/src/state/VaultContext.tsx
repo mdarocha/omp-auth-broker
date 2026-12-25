@@ -9,7 +9,7 @@ import {
     getUsage,
     removeAccount as requestRemoval,
 } from "../api/client";
-import { useCallback, useContext, useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useContext, useMemo, useState } from "preact/hooks";
 import { accountName } from "../lib/account";
 import type { ComponentChildren } from "preact";
 import { createContext } from "preact";
@@ -36,41 +36,24 @@ const usageRefreshIntervalMs = 30_000;
 
 function useVaultData() {
     const [snapshot, reloadSnapshot] = useAsyncData(getSnapshot);
-    const [usage, reloadUsage] = useAsyncData(getUsage);
+    const [usage, reloadUsage] = useAsyncData(getUsage, usageRefreshIntervalMs);
     const [providers, reloadProviders] = useAsyncData(getProviders);
     const [disabledProviders, reloadDisabledProviders] = useAsyncData(getDisabledProviders);
-
     const refreshVault = useCallback(() => {
         void reloadSnapshot();
         void reloadUsage();
     }, [reloadSnapshot, reloadUsage]);
 
-    useEffect(() => {
-        void reloadSnapshot();
-        void reloadUsage();
-        void reloadProviders();
-        void reloadDisabledProviders();
-    }, [reloadDisabledProviders, reloadProviders, reloadSnapshot, reloadUsage]);
-
-    useEffect(() => {
-        const interval = setInterval(() => {
-            if (document.visibilityState === "visible") {
-                void reloadUsage();
-            }
-        }, usageRefreshIntervalMs);
-        return () => clearInterval(interval);
-    }, [reloadUsage]);
-
     return {
         disabledProviders,
-        snapshot,
         providers,
-        usage,
-        reloadDisabledProviders,
-        reloadSnapshot,
-        reloadProviders,
-        reloadUsage,
         refreshVault,
+        reloadDisabledProviders,
+        reloadProviders,
+        reloadSnapshot,
+        reloadUsage,
+        snapshot,
+        usage,
     };
 }
 

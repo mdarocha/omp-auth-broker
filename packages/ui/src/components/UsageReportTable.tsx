@@ -1,13 +1,11 @@
-import { formatDate, relativeTime } from "../lib/format";
 import type { UsageAmount, UsageLimit, UsageReport } from "../api/types";
-import { ProviderIcon } from "./ProviderIcon";
+import type { Column } from "./DataTable";
+import { DataTable } from "./DataTable";
+import { DateWithAge } from "./DateWithAge";
+import { ProviderName } from "./ProviderName";
 import { StatusBadge } from "./StatusBadge";
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-
-interface UsageReportTableProps {
-    reports: UsageReport[];
-}
 
 function reportIdentity(report: UsageReport): string {
     const metadata = report.metadata ?? {};
@@ -59,68 +57,80 @@ const STATUS_EXPLANATIONS: Record<string, string> = {
     unknown: "The provider did not report a status for this limit.",
 };
 
-function reportRow(report: UsageReport, limit: UsageLimit) {
-    const fraction = usedFraction(limit.amount);
-    const status = limit.status || "unknown";
+function UsedAmount({ amount }: { amount: UsageAmount }) {
+    const fraction = usedFraction(amount);
     return (
-        <tr key={`${report.provider}-${report.fetchedAt}-${limit.id}`}>
-            <td className="provider-cell" data-label="Provider">
-                <span className="provider-cell__inner">
-                    <ProviderIcon providerId={report.provider} />
-                    {report.provider}
-                </span>
-            </td>
-            <td data-label="Identity">{reportIdentity(report)}</td>
-            <td data-label="Limit">
-                {limit.label}
-                {limit.window?.label && <small>{limit.window.label}</small>}
-            </td>
-            <td className="numeric usage-amount" data-label="Used / limit">
-                <span>{formatUsage(limit.amount)}</span>
-                {fraction !== undefined && (
-                    <progress
-                        max="1"
-                        value={Math.min(Math.max(fraction, 0), 1)}
-                        aria-label={`${Math.round(fraction * 100)} percent used`}
-                    />
-                )}
-            </td>
-            <td className="numeric" data-label="Reset">
-                {limit.window?.resetsAt ? (
-                    <>
-                        <span>{formatDate(limit.window.resetsAt, "—")}</span>
-                        <small>{relativeTime(limit.window.resetsAt - Date.now())}</small>
-                    </>
-                ) : (
-                    "—"
-                )}
-            </td>
-            <td data-label="Status">
-                <StatusBadge
-                    kind={status}
-                    label={limit.status || "Unknown"}
-                    explanation={STATUS_EXPLANATIONS[status] ?? STATUS_EXPLANATIONS.unknown}
+        <>
+            <span>{formatUsage(amount)}</span>
+            {fraction !== undefined && (
+                <progress
+                    max="1"
+                    value={Math.min(Math.max(fraction, 0), 1)}
+                    aria-label={`${Math.round(fraction * 100)} percent used`}
                 />
-            </td>
-        </tr>
+            )}
+        </>
     );
 }
 
-export function UsageReportTable({ reports }: UsageReportTableProps) {
-    const rows = reports.flatMap((report) => report.limits.map((limit) => ({ report, limit })));
+interface ReportedLimit {
+    limit: UsageLimit;
+    report: UsageReport;
+}
+
+const COLUMNS: Column<ReportedLimit>[] = [
+    {
+        key: "provider",
+        header: "Provider",
+        className: "provider-cell",
+        cell: ({ report }) => <ProviderName providerId={report.provider} />,
+    },
+    { key: "identity", header: "Identity", cell: ({ report }) => reportIdentity(report) },
+    {
+        key: "limit",
+        header: "Limit",
+        cell: ({ limit }) => (
+            <>
+                {limit.label}
+                {limit.window?.label && <small>{limit.window.label}</small>}
+            </>
+        ),
+    },
+    {
+        key: "used",
+        header: "Used / limit",
+        className: "numeric usage-amount",
+        cell: ({ limit }) => <UsedAmount amount={limit.amount} />,
+    },
+    {
+        key: "reset",
+        header: "Reset",
+        className: "numeric",
+        cell: ({ limit }) => <DateWithAge at={limit.window?.resetsAt} fallback="—" />,
+    },
+    {
+        key: "status",
+        header: "Status",
+        cell: ({ limit: { status } }) => (
+            <StatusBadge
+                kind={status || "unknown"}
+                label={status || "Unknown"}
+                explanation={STATUS_EXPLANATIONS[status || "unknown"] ?? STATUS_EXPLANATIONS.unknown}
+            />
+        ),
+    },
+];
+
+export function UsageReportTable({ reports }: { reports: UsageReport[] }) {
+    const rows = reports.flatMap((report) => report.limits.map((limit) => ({ limit, report })));
     return (
-        <table>
-            <thead>
-                <tr>
-                    <th>Provider</th>
-                    <th>Identity</th>
-                    <th>Limit</th>
-                    <th>Used / limit</th>
-                    <th>Reset</th>
-                    <th>Status</th>
-                </tr>
-            </thead>
-            <tbody>{rows.map(({ report, limit }) => reportRow(report, limit))}</tbody>
-        </table>
+        <DataTable
+            columns={COLUMNS}
+            // Two accounts of one provider can be fetched in the same millisecond.
+            rowKey={({ limit, report }) =>
+                `${report.provider} ${reportIdentity(report)} ${report.fetchedAt} ${limit.id}`
+            }
+            rows={rows}
+        />
     );
 }

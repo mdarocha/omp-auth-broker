@@ -13,15 +13,9 @@ export function ProviderPicker() {
             <h3>Choose a provider</h3>
             <AsyncSection
                 state={providers}
-                loading={<output className="notice">Loading providers…</output>}
-                error={
-                    <p className="notice notice--error" role="alert">
-                        Providers could not be loaded: {providers.phase === "error" ? providers.message : ""}
-                        <button className="text-button" type="button" onClick={reloadProviders}>
-                            Try again
-                        </button>
-                    </p>
-                }
+                loading="Loading providers…"
+                failure="Providers could not be loaded"
+                onRetry={reloadProviders}
                 empty={(data) => data.length === 0}
                 emptyContent={<output className="notice">No login providers are available.</output>}
             >

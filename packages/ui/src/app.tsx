@@ -8,6 +8,9 @@ import { getWhoami } from "./api/client";
 import { LoginFlow } from "./components/LoginFlow";
 import { ProviderPicker } from "./components/ProviderPicker";
 import { render } from "preact";
+import { REQUESTS_PATH } from "./lib/paths";
+import { RequestsPage } from "./components/RequestsPage";
+import { Section } from "./components/Section";
 import { Usage } from "./components/Usage";
 import { useAsyncData } from "./lib/useAsyncData";
 import { VaultProvider } from "./state/VaultContext";
@@ -27,9 +30,10 @@ function Vault() {
 
     return (
         <>
-            <section className="section" aria-labelledby="accounts-heading">
-                <div className="section__head">
-                    <h2 id="accounts-heading">Accounts</h2>
+            <Section
+                id="accounts"
+                title="Accounts"
+                aside={
                     <button
                         className="button button--primary"
                         type="button"
@@ -39,40 +43,45 @@ function Vault() {
                     >
                         {pickerOpen ? "Close" : "Add provider"}
                     </button>
-                </div>
-
+                }
+            >
                 {pickerOpen && <ProviderPicker />}
                 <LoginFlow />
                 <Accounts />
-            </section>
+            </Section>
 
             <Usage />
         </>
     );
 }
 
-function App() {
-    const [whoami, loadWhoami] = useAsyncData(getWhoami);
-    useEffect(() => void loadWhoami(), [loadWhoami]);
-
+function Overview() {
+    const [whoami] = useAsyncData(getWhoami);
     if (whoami.phase === "loading") {
         return null;
     }
 
     const access = whoami.phase === "ready" ? whoami.data : undefined;
     return (
-        <div className="shell">
-            <main>
-                {access?.acl && <YourAccess access={access} />}
-                {access?.admin !== false && (
-                    <VaultProvider>
-                        <LoginProvider>
-                            <Vault />
-                        </LoginProvider>
-                    </VaultProvider>
-                )}
-                <Activity />
-            </main>
+        <>
+            {access?.acl && <YourAccess access={access} />}
+            {access?.admin !== false && (
+                <VaultProvider>
+                    <LoginProvider>
+                        <Vault />
+                    </LoginProvider>
+                </VaultProvider>
+            )}
+            <Activity />
+        </>
+    );
+}
+
+function App() {
+    const isRequestsPage = location.pathname === REQUESTS_PATH;
+    return (
+        <div className={isRequestsPage ? "shell shell--wide" : "shell"}>
+            <main>{isRequestsPage ? <RequestsPage /> : <Overview />}</main>
             <footer>
                 <BuildInfo />
             </footer>

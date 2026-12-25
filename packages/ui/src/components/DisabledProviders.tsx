@@ -7,13 +7,7 @@ export function DisabledProviders() {
     return (
         <AsyncSection
             state={disabledProviders}
-            loading={null}
-            error={
-                <p className="notice notice--error" role="alert">
-                    Disabled providers could not be loaded:{" "}
-                    {disabledProviders.phase === "error" ? disabledProviders.message : ""}
-                </p>
-            }
+            failure="Disabled providers could not be loaded"
             empty={(data) => data.length === 0}
             emptyContent={null}
         >

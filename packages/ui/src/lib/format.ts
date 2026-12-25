@@ -49,3 +49,30 @@ export function formatCount(value: number): string {
 export function formatDollars(value: number): string {
     return dollars.format(value);
 }
+
+const shortDate = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+});
+
+export function formatShortDate(value: number): string {
+    return shortDate.format(value);
+}
+
+const smallDollars = new Intl.NumberFormat("en-US", {
+    currency: "USD",
+    maximumFractionDigits: 6,
+    minimumFractionDigits: 2,
+    style: "currency",
+});
+
+/** For the cost of single requests, which is often a fraction of a cent. */
+export function formatSmallDollars(value: number): string {
+    return smallDollars.format(value);
+}
+
+export function formatDuration(ms: number): string {
+    return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}

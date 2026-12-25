@@ -1,7 +1,9 @@
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, test } from "bun:test";
+import type { Caller } from "../../broker/src/identity";
 import { chromium } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
+import { openActivityLog } from "../../broker/src/activity";
 import { resolve } from "node:path";
 import { startTestApp } from "./fixture";
 import type { TestApp } from "./fixture";
@@ -11,6 +13,8 @@ const INITIAL_RENDER_TIMEOUT_MS = 60_000;
 const LOGIN_TIMEOUT_MS = 30_000;
 const MOCK_ACCOUNT_COUNT = 2;
 const LIMITS_PER_MOCK_ACCOUNT = 2;
+// Leaves out the UI's own polling, whose number of requests differs between runs.
+const REQUESTS_VIEW = "/requests?search=%2Fv1%2F";
 
 const LOOPBACK_HOSTNAMES: Record<string, true> = {
     "127.0.0.1": true,
@@ -196,6 +200,47 @@ function normalizeVolatileTimestamps(): void {
     document.querySelectorAll('section[aria-labelledby="activity-heading"] table tbody tr').forEach((row) => {
         setAbsoluteRelative(row.querySelector("td:last-child"));
     });
+    // How often the UI polled during the login, and how long the broker took to answer, differs between runs.
+    document.querySelectorAll('section[aria-labelledby="requests-heading"] table tbody tr').forEach((row) => {
+        const time = row.querySelector('td[data-label="Time"]');
+        if (time) {
+            time.textContent = "Jan 5, 9:00 AM";
+        }
+        const duration = row.querySelector('td[data-label="Duration"]');
+        if (duration?.textContent?.endsWith(" ms")) {
+            duration.textContent = "2 ms";
+        }
+        const repeats = row.querySelector(".repeat-count");
+        if (repeats) {
+            repeats.textContent = "×20";
+        }
+    });
+}
+
+const SEED_MODELS = [
+    { costUsd: 0.0482, model: "claude-sonnet-5", provider: "anthropic" },
+    { costUsd: 0.0316, model: "gpt-5.5", provider: "openai-codex" },
+    { costUsd: 0.0009, model: "deepseek/deepseek-v4", provider: "openrouter" },
+];
+const SEED_CALLERS: Caller[] = [
+    { id: "ada@example.com", kind: "user" },
+    { id: "tag:ci", kind: "tagged", tags: ["tag:ci"] },
+];
+const SEED_REQUEST_ROUNDS = 6;
+
+async function seedRequests(): Promise<void> {
+    const log = await openActivityLog();
+    for (let round = 0; round < SEED_REQUEST_ROUNDS; round += 1) {
+        const caller = SEED_CALLERS[round % SEED_CALLERS.length];
+        const { costUsd, model, provider } = SEED_MODELS[round % SEED_MODELS.length];
+        const path = round % 2 === 0 ? "/v1/messages" : "/v1/chat/completions";
+        const id = log.recordRequest(caller, { durationMs: 1, method: "POST", path, status: 200 });
+        const usage = { cacheReadTokens: 8200 * round, cacheWriteTokens: 0, inputTokens: 1840, outputTokens: 512 };
+        log.recordModelCall(id!, { ...usage, at: 0, costUsd, model, provider, requests: 1 }, 2400 + 700 * round);
+        log.recordRequest(caller, { durationMs: 1, method: "GET", path: "/v1/snapshot", status: 200 });
+        log.recordRequest(undefined, { durationMs: 1, method: "GET", path: "/v1/snapshot", status: 403 });
+    }
+    log.close();
 }
 
 async function openProviderPicker(page: Page, addProviderButton: Locator): Promise<Locator> {
@@ -250,6 +295,7 @@ test("refreshes README screenshots from the live UI", async () => {
 
     try {
         app = await startTestApp({
+            seed: seedRequests,
             authStorageOptions: {
                 usageProviderResolver: (provider) =>
                     provider === "mock-provider"
@@ -321,6 +367,8 @@ test("refreshes README screenshots from the live UI", async () => {
             await completeMockLogin(page, mockProviderButton, app);
         }
 
+        // Loads the requests made so far, and drops the last login's success banner from the overview screenshot.
+        await page.reload({ waitUntil: "domcontentloaded" });
         await page.waitForFunction(
             (expected) =>
                 document.querySelectorAll('section[aria-labelledby="accounts-heading"] table tbody tr').length ===
@@ -363,8 +411,7 @@ test("refreshes README screenshots from the live UI", async () => {
             { timeout: 30_000 },
         );
 
-        // Dismiss the last login's success banner so the overview screenshot shows steady state, not a toast.
-        await page.getByRole("button", { name: "Dismiss authorization panel" }).click();
+        await page.getByRole("link", { name: "View all requests" }).waitFor();
 
         await usageHeading.scrollIntoViewIfNeeded();
         await page.evaluate(normalizeVolatileTimestamps);
@@ -372,6 +419,16 @@ test("refreshes README screenshots from the live UI", async () => {
             animations: "disabled",
             fullPage: true,
             path: resolve(SCREENSHOTS_DIR, "overview.png"),
+        });
+
+        await page.goto(new URL(REQUESTS_VIEW, app.baseUrl).href, { waitUntil: "domcontentloaded" });
+        await page.getByRole("navigation", { name: "Pages" }).waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        await page.evaluate(normalizeVolatileTimestamps);
+        await page.screenshot({
+            animations: "disabled",
+            fullPage: true,
+            path: resolve(SCREENSHOTS_DIR, "requests.png"),
         });
     } finally {
         try {

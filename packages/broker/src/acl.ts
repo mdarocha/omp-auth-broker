@@ -1,7 +1,7 @@
 import { isManagedMcpOAuthCredentialId, mcpOAuthServerUrlFromCredentialId } from "./mcp-refresh";
 import type { Caller } from "./identity";
 import { isRecord } from "./http";
-import { ACTIVITY_RETENTION_MS as MAX_WINDOW_MS } from "./activity";
+import { USAGE_WINDOW_MS as MAX_WINDOW_MS } from "./activity";
 
 const ADMIN_TARGET = "broker:admin";
 const PROVIDER_PREFIX = "provider:";

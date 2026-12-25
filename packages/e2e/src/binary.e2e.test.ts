@@ -1,8 +1,8 @@
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { expect, test } from "bun:test";
+import { homedir, tmpdir } from "node:os";
 import { mkdtemp, rm } from "node:fs/promises";
 import { assertLoopbackHttpUrl } from "./loopback";
-import { tmpdir } from "node:os";
 import { z } from "zod";
 
 const tokenResponseSchema = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
@@ -153,7 +153,7 @@ test("compiled executable generates a token and serves the UI", async () => {
         await copyNativeModules(repoRoot, tempDir);
 
         const configDir = join(tempDir, "config");
-        const env = { ...process.env, PI_CONFIG_DIR: configDir };
+        const env = { ...process.env, PI_CONFIG_DIR: relative(homedir(), configDir) };
         const token = await runCommand([executablePath, "token", "--json"], env);
         expect(token.exitCode, token.stderr).toBe(0);
         tokenResponseSchema.parse(JSON.parse(token.stdout));

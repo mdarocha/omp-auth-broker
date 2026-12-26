@@ -10,7 +10,7 @@
   "devDependencies": {
     "@oh-my-pi/pi-ai": "19.8.12",
     "@oh-my-pi/pi-utils": "19.8.12",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "ky": "2.3.0",
     "zod": "4.6.7"
   }

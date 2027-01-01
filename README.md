@@ -70,7 +70,7 @@ curl http://127.0.0.1:8765/v1/chat/completions \
 
 OpenAI SDKs take `http://127.0.0.1:8765/v1` as the base URL, and Anthropic SDKs `http://127.0.0.1:8765`. The broker ignores the API key a client sends and uses the stored credential, refreshing it or switching accounts when needed. Every format works with every model.
 
-The model picks the provider. A bare ID such as `claude-sonnet-5` goes to the first enabled provider that has the model and an account, in omp's default order, which puts a model's own vendor before resellers. `provider/id`, as listed by `/v1/models`, names the provider. Models come from the catalog bundled with the broker's omp version, so a newer model needs a broker update.
+The model picks the provider. A bare ID such as `claude-sonnet-5` goes to the first enabled provider that has the model and an account, in omp's default order, which puts a model's own vendor before resellers. `provider/id`, as listed by `/v1/models`, names the provider. The broker starts with the models bundled with its omp version and asks each provider in the vault for its current list, as omp does. A provider's new model is available once its list is fetched again, at most two hours later, or at once after an account of that provider is added. If a provider doesn't answer, its bundled models stay. Some providers list only what the account may use, which can be fewer models than the bundled catalog has.
 
 Tokens and cost appear in the Usage section under the broker's host name, or under the client's own if it sends `x-omp-install-id` and `x-omp-hostname`. They also count for the caller in Activity by caller.
 

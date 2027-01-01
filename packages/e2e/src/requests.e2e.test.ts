@@ -181,6 +181,40 @@ async function sendRequests(app: TestApp, path: string, count: number): Promise<
 }
 
 test.serial(
+    "moves between the overview and the requests page without reloading, with browser history",
+    () =>
+        withUi(async ({ app, page }) => {
+            const overview = page.getByRole("heading", { name: "Recent requests" });
+            const requests = page.getByRole("heading", { exact: true, name: "Requests" });
+            const back = page.getByRole("link", { name: "Back to overview" });
+            await sendRequests(app, "/v1/usage", 1);
+            await page.reload();
+            await page.evaluate(() => Object.assign(globalThis, { loadedOnce: true }));
+
+            await page.getByRole("link", { name: "View all requests" }).click();
+            await requests.waitFor();
+            expect(new URL(page.url()).pathname).toBe("/requests");
+            await page.goBack();
+            await overview.waitFor();
+            expect(new URL(page.url()).pathname).toBe("/");
+            await page.goForward();
+            await requests.waitFor();
+            await back.click();
+            await overview.waitFor();
+            expect(new URL(page.url()).pathname).toBe("/");
+            await page.goForward();
+            await requests.waitFor();
+            expect(await page.evaluate(() => "loadedOnce" in globalThis)).toBe(true);
+
+            await page.goto(`${app.baseUrl}/requests`);
+            await back.click();
+            await overview.waitFor();
+            expect(new URL(page.url()).pathname).toBe("/");
+        }),
+    UI_TEST_TIMEOUT_MS,
+);
+
+test.serial(
     "shows recent requests on the overview and lists all of them on their own page",
     () =>
         withUi(async ({ app, page }) => {

@@ -118,6 +118,7 @@ function GroupTable({ group, grouping }: { group: UsageGroup; grouping: Grouping
 
 export function ClientActivity({ activity }: { activity: AsyncState<Activity> }) {
     const [grouping, setGrouping] = useState(BY_CLIENT);
+    const hasGroups = activity.phase === "ready" && activity.data.usage.length > 0;
     return (
         <Section
             id="activity"
@@ -129,7 +130,7 @@ export function ClientActivity({ activity }: { activity: AsyncState<Activity> })
                 </div>
             }
         >
-            <div className="table-frame">
+            <div className={hasGroups ? "activity-groups" : "table-frame"}>
                 <AsyncSection
                     state={activity}
                     loading="Loading activity…"
@@ -144,7 +145,9 @@ export function ClientActivity({ activity }: { activity: AsyncState<Activity> })
                 >
                     {({ usage }) =>
                         groupUsage(usage, grouping.keyOf).map((group) => (
-                            <GroupTable key={group.key} group={group} grouping={grouping} />
+                            <div className="table-frame" key={group.key}>
+                                <GroupTable group={group} grouping={grouping} />
+                            </div>
                         ))
                     }
                 </AsyncSection>

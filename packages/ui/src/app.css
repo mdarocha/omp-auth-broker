@@ -160,6 +160,24 @@ p {
     margin-bottom: var(--space-4);
 }
 
+.section__title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.section__title .icon-button {
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--rule-strong);
+    color: var(--fg);
+}
+
+.section__title .icon svg {
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
 .section__tools {
     display: flex;
     align-items: center;
@@ -818,6 +836,11 @@ td small {
 
 /* Client activity */
 
+.activity-groups {
+    display: grid;
+    gap: var(--space-4);
+}
+
 /* Fixed widths line the columns of the groups' tables up. */
 .activity-table {
     table-layout: fixed;
@@ -829,10 +852,6 @@ td small {
     font-size: 0.9375rem;
     font-weight: 550;
     text-align: left;
-}
-
-.activity-table + .activity-table caption {
-    border-top: 1px solid var(--rule-strong);
 }
 
 .activity-table caption small {

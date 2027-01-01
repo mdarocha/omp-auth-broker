@@ -1,4 +1,5 @@
 import type { Activity as ActivityData, AsyncState } from "../api/types";
+import { isPlainClick, navigate } from "../lib/router";
 import { AsyncSection } from "./AsyncSection";
 import { ClientActivity } from "./ClientActivity";
 import { DataTable } from "./DataTable";
@@ -32,7 +33,16 @@ function RecentRequests({ activity }: { activity: AsyncState<ActivityData> }) {
                                 rowKey={({ id }) => id}
                                 rows={requests}
                             />
-                            <a className="table-link" href={REQUESTS_PATH}>
+                            <a
+                                className="table-link"
+                                href={REQUESTS_PATH}
+                                onClick={(event) => {
+                                    if (isPlainClick(event)) {
+                                        event.preventDefault();
+                                        navigate(REQUESTS_PATH);
+                                    }
+                                }}
+                            >
                                 View all requests
                             </a>
                         </>

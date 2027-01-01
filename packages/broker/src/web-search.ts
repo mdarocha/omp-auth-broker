@@ -70,29 +70,22 @@ function searchEngines({ isAvailable, storage }: SearchContext): string[] {
     return mayUseExa ? [HOSTED_ENGINE, EXA_ENGINE, PUBLIC_ENGINE] : [HOSTED_ENGINE, PUBLIC_ENGINE];
 }
 
-function searchFunction(context: SearchContext): JsonObject {
-    return {
-        function: {
-            description:
-                "Search the web for current information. The query supports site:, -site:, after: and before: YYYY-MM-DD, and quoted phrases.",
-            name: TOOL_NAME,
-            parameters: {
-                properties: {
-                    provider: {
-                        description: "Search engine. Omit it to try all of them in order.",
-                        enum: ["auto", ...searchEngines(context)],
-                        type: "string",
-                    },
-                    query: { type: "string" },
-                    recency: { description: "Only results this recent.", enum: RECENCIES, type: "string" },
-                },
-                required: ["query"],
-                type: "object",
+const SEARCH_FUNCTION = {
+    function: {
+        description:
+            "Search the web for current information. The query supports site:, -site:, after: and before: YYYY-MM-DD, and quoted phrases.",
+        name: TOOL_NAME,
+        parameters: {
+            properties: {
+                query: { type: "string" },
+                recency: { description: "Only results this recent.", enum: RECENCIES, type: "string" },
             },
+            required: ["query"],
+            type: "object",
         },
-        type: "function",
-    };
-}
+    },
+    type: "function",
+};
 
 function searchSettings(context: SearchContext): Settings {
     const [primary, ...fallbacks] = searchEngines(context).map((engine) => `${ENGINE_PROVIDER}/${engine}`);
@@ -102,7 +95,6 @@ function searchSettings(context: SearchContext): Settings {
             (provider) => provider !== ENGINE_PROVIDER && !context.isAvailable(provider),
         ),
         modelRoles: { web: primary },
-        "providers.webSearchProviderChoice": true,
         "retry.fallbackChains": { web: fallbacks },
     });
 }
@@ -131,7 +123,7 @@ function parseArguments(json: string): JsonObject {
 }
 
 async function search(call: ToolCall, context: SearchContext): Promise<string> {
-    const { provider, query, recency } = parseArguments(call.function.arguments);
+    const { query, recency } = parseArguments(call.function.arguments);
     if (typeof query !== "string" || query.trim() === "") {
         return "Error: query must be a non-empty string";
     }
@@ -139,11 +131,7 @@ async function search(call: ToolCall, context: SearchContext): Promise<string> {
     // Exa reads its options from omp's global settings. Later calls return the same instance.
     await Settings.init({ inMemory: true });
     const { content, details } = await runSearchQuery(
-        {
-            provider: typeof provider === "string" ? provider : undefined,
-            query,
-            recency: RECENCIES.find((value) => value === recency),
-        },
+        { query, recency: RECENCIES.find((value) => value === recency) },
         {
             authStorage: context.storage,
             sessionModel: context.model,
@@ -182,7 +170,7 @@ export async function answerWithWebSearch(
     complete: (request: JsonObject) => Promise<Response>,
 ): Promise<Response> {
     const tools = Array.isArray(request.tools) ? request.tools : [];
-    const offered = { ...request, tools: [...tools.filter((tool) => !isSearchTool(tool)), searchFunction(context)] };
+    const offered = { ...request, tools: [...tools.filter((tool) => !isSearchTool(tool)), SEARCH_FUNCTION] };
 
     const converse = async (messages: unknown[], roundsLeft: number): Promise<Response> => {
         const choice = roundsLeft === 0 ? { tool_choice: "none" } : {};

@@ -19,7 +19,7 @@ export function useRequestQuery(): [query: URLSearchParams, change: (changes: Qu
                 next.set(key, value);
             }
         }
-        history.replaceState(null, "", `?${next.toString()}`);
+        history.replaceState(history.state, "", `?${next.toString()}`);
         setQuery(next);
     }, []);
 

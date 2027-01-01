@@ -98,35 +98,8 @@ export const usageReportSchema = z
 
 export type UsageReport = z.infer<typeof usageReportSchema>;
 
-export const clientProviderUsageSchema = z
-    .object({
-        cacheReadTokens: z.number(),
-        cacheWriteTokens: z.number(),
-        costUsd: z.number(),
-        inputTokens: z.number(),
-        outputTokens: z.number(),
-        provider: z.string(),
-        requests: z.number(),
-    })
-    .passthrough();
-
-export type ClientProviderUsage = z.infer<typeof clientProviderUsageSchema>;
-
-export const clientUsageSchema = z
-    .object({
-        firstSeen: z.number(),
-        hostname: z.string().optional(),
-        installId: z.string(),
-        lastSeen: z.number(),
-        providers: z.array(clientProviderUsageSchema),
-    })
-    .passthrough();
-
-export type ClientUsage = z.infer<typeof clientUsageSchema>;
-
 export const usageSchema = z
     .object({
-        clients: z.array(clientUsageSchema),
         generatedAt: z.number().optional(),
         reports: z.array(usageReportSchema),
     })
@@ -213,6 +186,7 @@ export const callerUsageSchema = z
         costUsd: z.number(),
         lastSeen: z.number(),
         model: z.string(),
+        node: z.string().nullable(),
         provider: z.string(),
         requests: z.number(),
         tokens: z.number(),

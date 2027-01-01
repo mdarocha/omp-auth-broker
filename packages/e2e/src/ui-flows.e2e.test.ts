@@ -1,9 +1,28 @@
 import { chooseProvider, connectMockProvider, UI_TEST_TIMEOUT_MS, withUi } from "./browser";
 import { expect, test } from "bun:test";
+import { openActivityLog } from "../../broker/src/activity";
 
 const PASTE_CODE_PROVIDER_NAME = "GitLab Duo Agent";
 const RISK_PROVIDER_NAME = "Antigravity CLI (Gemini, Claude, GPT-OSS) (at your own risk)";
 const PHONE_VIEWPORT = { height: 812, width: 375 };
+const DESKTOP_WIDTHS = [1440, 1024, 768, 560];
+const LONG_MODEL = "~deepseek/deepseek-v4-flash-with-a-long-name-latest";
+
+async function seedActivity(): Promise<void> {
+    const log = await openActivityLog();
+    const entry = { at: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 1, outputTokens: 0, requests: 1 };
+    const large = { ...entry, inputTokens: 1_234_567, model: LONG_MODEL, provider: "openrouter" };
+    const small = { ...entry, inputTokens: 1000, model: "claude-sonnet-5", provider: "anthropic" };
+    const ada = { id: "ada.with.a.long.name@example.com", kind: "user", node: "desktop.example.ts.net" } as const;
+    const ci = { id: "tag:ci", kind: "tagged", node: "runner.example.ts.net", tags: ["tag:ci"] } as const;
+    log.recordUsage(ada, [large, small]);
+    log.recordUsage({ ...ci, tags: [...ci.tags] }, [small]);
+
+    const path = "/v1/credential/:id/disable-if-matches";
+    const id = log.recordRequest(ada, { durationMs: 1, method: "POST", path, status: 200 });
+    log.recordModelCall(id!, large, 1);
+    log.close();
+}
 
 test.serial(
     "shows empty states for a fresh vault",
@@ -11,7 +30,7 @@ test.serial(
         withUi(async ({ page }) => {
             await page.getByRole("heading", { name: "Connect your first provider" }).waitFor();
             await page.getByText("No provider limits have been reported yet.").waitFor();
-            await page.getByText("No client calls in this window.").waitFor();
+            await page.getByText("No usage has been reported yet.").waitFor();
         }),
     UI_TEST_TIMEOUT_MS,
 );
@@ -114,6 +133,47 @@ test.serial(
             await page.getByRole("button", { name: "Try again" }).click();
             await page.getByRole("heading", { name: "Connect your first provider" }).waitFor();
         }),
+    UI_TEST_TIMEOUT_MS,
+);
+
+test.serial(
+    "groups activity by client, or by model on request",
+    () =>
+        withUi(
+            async ({ page }) => {
+                const activity = page.getByRole("region", { name: "Client activity" });
+                const desktop = activity.getByRole("table", { name: /^desktop ada/ });
+                await desktop.getByRole("row", { name: /^Total 2 1,235,567 \$2\.00/ }).waitFor();
+                await desktop.getByRole("row", { name: /^claude-sonnet-5 anthropic 1 1,000 \$1\.00/ }).waitFor();
+                const ci = activity.getByRole("table", { name: "tag:ci" });
+                await ci.getByRole("row", { name: /^Total 1 1,000 \$1\.00/ }).waitFor();
+
+                await activity.getByRole("button", { name: "By model" }).click();
+                const sonnet = activity.getByRole("table", { name: "claude-sonnet-5 anthropic" });
+                await sonnet.getByRole("row", { name: /^Total 2 2,000 \$2\.00/ }).waitFor();
+                await sonnet.getByRole("row", { name: /^tag:ci 1 1,000/ }).waitFor();
+                expect(await activity.getByRole("table").count()).toBe(2);
+            },
+            { seed: seedActivity },
+        ),
+    UI_TEST_TIMEOUT_MS,
+);
+
+test.serial(
+    "fits recent requests into their frame at every width",
+    () =>
+        withUi(
+            async ({ page }) => {
+                const frame = page.getByRole("region", { name: "Recent requests" }).locator(".table-frame");
+                await frame.getByText(LONG_MODEL).waitFor();
+                for (const width of DESKTOP_WIDTHS) {
+                    await page.setViewportSize({ height: 900, width });
+                    const overflow = await frame.evaluate((element) => element.scrollWidth - element.clientWidth);
+                    expect(overflow, `overflow at ${width}px`).toBe(0);
+                }
+            },
+            { seed: seedActivity },
+        ),
     UI_TEST_TIMEOUT_MS,
 );
 

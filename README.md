@@ -13,7 +13,7 @@ Without an [ACL](#access-control), anyone who can reach the service can use the 
 
 ## Web UI and vault
 
-Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports per-credential provider limits and per-client request and token totals for the last 30 days. Activity by caller shows usage per Tailscale identity.
+Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports each credential's provider limits. Client activity shows the calls, tokens and cost of the last 30 days by client or by model. A client is a user's device, or all nodes that share the same Tailscale tags, so short-lived CI runners count as one.
 
 ![The auth broker UI showing connected accounts and usage](docs/screenshots/overview.png)
 
@@ -72,7 +72,7 @@ OpenAI SDKs take `http://127.0.0.1:8765/v1` as the base URL, and Anthropic SDKs 
 
 The model picks the provider. A bare ID such as `claude-sonnet-5` goes to the first enabled provider that has the model and an account, in omp's default order, which puts a model's own vendor before resellers. `provider/id`, as listed by `/v1/models`, names the provider. The broker starts with the models bundled with its omp version and asks each provider in the vault for its current list, as omp does. A provider's new model is available once its list is fetched again, at most two hours later, or at once after an account of that provider is added. If a provider doesn't answer, its bundled models stay. Some providers list only what the account may use, which can be fewer models than the bundled catalog has.
 
-Tokens and cost appear in the Usage section under the broker's host name, or under the client's own if it sends `x-omp-install-id` and `x-omp-hostname`. They also count for the caller in Activity by caller.
+Tokens and cost count for the caller in Client activity. `/v1/usage/clients` lists them under the broker's host name, or under the client's own if it sends `x-omp-install-id` and `x-omp-hostname`.
 
 With an [ACL](#access-control), a caller can use the providers granted to it. `/v1/models` lists only those with budget left, and a model that no available provider has answers `404`.
 
@@ -202,7 +202,7 @@ Nothing is deleted until the database outgrows 64 MiB, which is several hundred 
 
 ```sh
 curl https://broker.your-tailnet.ts.net/api/whoami    # your identity, grants and limits
-curl https://broker.your-tailnet.ts.net/api/activity  # usage per caller, latest requests
+curl https://broker.your-tailnet.ts.net/api/activity  # usage per client and model, latest requests
 curl 'https://broker.your-tailnet.ts.net/api/requests?status=4&hours=24'  # refused in the last day
 ```
 

@@ -104,7 +104,7 @@ curl -sf http://127.0.0.1:8765/api/usage
 curl -sf http://127.0.0.1:8765/api/version
 ```
 
-Check the UI at `http://127.0.0.1:8765/`: Accounts must show credential state and refresh timing, and list disabled providers with an Enable button, Add must list providers, Login must display its OAuth flow, and Usage must show credential and 30-day client usage (refreshing itself every 30s). Activity by caller must show usage per identity. Recent requests must show at most 20 rows with repeats as ×N, and link to `/requests`, which must search, filter, sort and page. With an ACL, Your access shows the caller's grants and limits, and callers without `broker:admin` see only that and their own activity. There is no header or numbered subheads; the only footer content is the short build commit from `/api/version`, sourced from `packages/broker/src/build-info.ts`.
+Check the UI at `http://127.0.0.1:8765/`: Accounts must show credential state and refresh timing, and list disabled providers with an Enable button, Add must list providers, Login must display its OAuth flow, and Usage must show credential limits (refreshing itself every 30s). Client activity must show 30-day usage per client or per model, with one row for all nodes that share their tags. Recent requests must show at most 20 rows with repeats as ×N, and link to `/requests`, which must search, filter, sort and page. With an ACL, Your access shows the caller's grants and limits, and callers without `broker:admin` see only that and their own activity. There is no header or numbered subheads; the only footer content is the short build commit from `/api/version`, sourced from `packages/broker/src/build-info.ts`.
 
 ## Style
 

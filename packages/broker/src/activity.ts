@@ -57,6 +57,8 @@ export interface CallerUsage extends UsageTotal {
     caller: string;
     lastSeen: number;
     model: string;
+    /** The user's device. Nodes with the same tags are one client, because ephemeral ones come and go. */
+    node: string | null;
 }
 
 interface AnsweredRequest {
@@ -74,7 +76,7 @@ export interface ActivityLog extends RequestQueries {
     /** Returns the id of the recorded request. */
     recordRequest: (caller: Caller | undefined, request: AnsweredRequest) => number | undefined;
     recordUsage: (caller: Caller, entries: ObservedUsageEntry[]) => void;
-    /** Usage per provider and model, most tokens first. Covers every caller unless one is named. */
+    /** Usage per client, provider and model, most tokens first. Covers every caller unless one is named. */
     usageByCaller: (caller?: string) => CallerUsage[];
     usageSince: (caller: string, sinceMs: number) => UsageTotal[];
 }
@@ -211,10 +213,10 @@ function createWriters(database: Database): Pick<ActivityLog, "recordModelCall" 
 
 function createUsageQueries(database: Database): Pick<ActivityLog, "usageByCaller" | "usageSince"> {
     const selectUsage = database.query<CallerUsage, { caller: string | null; since: number }>(
-        `SELECT caller, provider, model, SUM(requests) AS requests, SUM(tokens) AS tokens,
-                SUM(cost_usd) AS costUsd, MAX(at) AS lastSeen
+        `SELECT caller, CASE WHEN caller LIKE 'tag:%' THEN NULL ELSE node END AS node, provider, model,
+                SUM(requests) AS requests, SUM(tokens) AS tokens, SUM(cost_usd) AS costUsd, MAX(at) AS lastSeen
          FROM usage WHERE at >= $since AND ($caller IS NULL OR caller = $caller)
-         GROUP BY caller, provider, model ORDER BY tokens DESC, caller, provider, model`,
+         GROUP BY 1, 2, 3, 4 ORDER BY 6 DESC, 1, 2, 3, 4`,
     );
     const selectTotals = database.query<UsageTotal, { caller: string; since: number }>(
         `SELECT provider, SUM(requests) AS requests, SUM(tokens) AS tokens, SUM(cost_usd) AS costUsd

@@ -1,7 +1,10 @@
 import { getRequestFacets, getRequests } from "../api/client";
+import { isPlainClick, navigateBack } from "../lib/router";
+import arrowLeft from "lucide-static/icons/arrow-left.svg" with { type: "text" };
 import { AsyncSection } from "./AsyncSection";
 import { DataTable } from "./DataTable";
 import { EmptyState } from "./EmptyState";
+import { Icon } from "./Icon";
 import { Pagination } from "./Pagination";
 import { requestColumns } from "./requestColumns";
 import { RequestFilters } from "./RequestFilters";
@@ -22,7 +25,26 @@ export function RequestsPage() {
 
     const sort = { key: query.get("sort") ?? "time", isAscending: query.get("order") === "asc" };
     return (
-        <Section id="requests" title="Requests" aside={<a href="/">Back to overview</a>}>
+        <Section
+            id="requests"
+            title="Requests"
+            lead={
+                <a
+                    className="icon-button"
+                    href="/"
+                    aria-label="Back to overview"
+                    title="Back to overview"
+                    onClick={(event) => {
+                        if (isPlainClick(event)) {
+                            event.preventDefault();
+                            navigateBack("/");
+                        }
+                    }}
+                >
+                    <Icon svg={arrowLeft} />
+                </a>
+            }
+        >
             <RequestFilters
                 facets={facets.phase === "ready" ? facets.data : NO_FACETS}
                 query={query}

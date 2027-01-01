@@ -24,64 +24,6 @@ const LOOPBACK_HOSTNAMES: Record<string, true> = {
 
 const SCREENSHOTS_DIR = resolve(import.meta.dir, "../../../docs/screenshots");
 
-interface SeedClientUsageEntry {
-    at: number;
-    provider: string;
-    model: string;
-    requests: number;
-    inputTokens: number;
-    outputTokens: number;
-    cacheReadTokens: number;
-    cacheWriteTokens: number;
-    costUsd: number;
-}
-
-interface SeedClientUsageReport {
-    installId: string;
-    hostname: string;
-    entries: SeedClientUsageEntry[];
-}
-
-function buildSeedClientUsageReports(): SeedClientUsageReport[] {
-    const now = Date.now();
-    return [
-        {
-            installId: "a1b2c3d4-workstation",
-            hostname: "workstation",
-            entries: [
-                {
-                    at: now - 2 * 60 * 60 * 1000,
-                    provider: "mock-provider",
-                    model: "mock-large",
-                    requests: 128,
-                    inputTokens: 482_000,
-                    outputTokens: 96_400,
-                    cacheReadTokens: 210_000,
-                    cacheWriteTokens: 18_500,
-                    costUsd: 6.42,
-                },
-            ],
-        },
-        {
-            installId: "e5f6a7b8-ci-runner",
-            hostname: "ci-runner-01",
-            entries: [
-                {
-                    at: now - 26 * 60 * 60 * 1000,
-                    provider: "mock-provider",
-                    model: "mock-small",
-                    requests: 954,
-                    inputTokens: 1_240_000,
-                    outputTokens: 310_000,
-                    cacheReadTokens: 640_000,
-                    cacheWriteTokens: 42_000,
-                    costUsd: 14.87,
-                },
-            ],
-        },
-    ];
-}
-
 // `mock-provider` has no real quota endpoint; it only implements login (see mock-provider.ts).
 // The `usageProviderResolver` option replaces the usage provider, so this seeds two mock accounts' limits directly.
 function buildSeedUsageReports(): UsageReport[] {
@@ -136,25 +78,6 @@ function buildSeedUsageReports(): UsageReport[] {
     ];
 }
 
-// Seeds two synthetic clients via the generic `/v1/usage/observed` endpoint so "Client activity" has data.
-async function seedClientUsage(baseUrl: string): Promise<void> {
-    for (const report of buildSeedClientUsageReports()) {
-        const response = await fetch(new URL("/v1/usage/observed", baseUrl), {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(report),
-        });
-        if (!response.ok) {
-            throw new Error(`Seeding client usage failed with status ${response.status}: ${await response.text()}`);
-        }
-        // Clients sort by a Date.now() `last_seen`; a same-millisecond tie would swap the screenshot's rows.
-        const stamped = Date.now();
-        while (Date.now() <= stamped) {
-            await Bun.sleep(1);
-        }
-    }
-}
-
 // Accounts and Usage render live, time-dependent text such as absolute timestamps and short relative subtitles.
 // This pins that text to fixed placeholders right before each capture so screenshot bytes stay stable across runs.
 // That keeps CI's byte-diff commit gate quiet when the UI itself has not changed.
@@ -189,15 +112,10 @@ function normalizeVolatileTimestamps(): void {
         }
     });
 
-    const usageBlocks = document.querySelectorAll('section[aria-labelledby="usage-heading"] .usage-block');
-    usageBlocks[0]?.querySelectorAll("table tbody tr").forEach((row) => {
+    document.querySelectorAll('section[aria-labelledby="usage-heading"] table tbody tr').forEach((row) => {
         setAbsoluteRelative(row.querySelector("td.numeric:not(.usage-amount)")); // Reset
     });
-    usageBlocks[1]?.querySelectorAll("table tbody tr").forEach((row) => {
-        const cells = row.querySelectorAll("td.numeric");
-        setAbsoluteRelative(cells[cells.length - 1]); // Last seen
-    });
-    document.querySelectorAll('section[aria-labelledby="activity-heading"] table tbody tr').forEach((row) => {
+    document.querySelectorAll('section[aria-labelledby="activity-heading"] :is(tbody, tfoot) tr').forEach((row) => {
         setAbsoluteRelative(row.querySelector("td:last-child"));
     });
     // How often the UI polled during the login, and how long the broker took to answer, differs between runs.
@@ -227,6 +145,14 @@ const SEED_CALLERS: Caller[] = [
     { id: "tag:ci", kind: "tagged", tags: ["tag:ci"] },
 ];
 const SEED_REQUEST_ROUNDS = 6;
+const SEED_CLIENTS: Caller[] = [
+    { id: "ada@example.com", kind: "user", node: "workstation.example.ts.net" },
+    { id: "ada@example.com", kind: "user", node: "laptop.example.ts.net" },
+    { id: "tag:ci", kind: "tagged", node: "runner-1.example.ts.net", tags: ["tag:ci"] },
+    { id: "tag:ci", kind: "tagged", node: "runner-2.example.ts.net", tags: ["tag:ci"] },
+];
+/** `SEED_CLIENTS` without the second runner, which shares its tag with the first. */
+const SEED_CLIENT_GROUPS = 3;
 
 async function seedRequests(): Promise<void> {
     const log = await openActivityLog();
@@ -239,6 +165,20 @@ async function seedRequests(): Promise<void> {
         log.recordModelCall(id!, { ...usage, at: 0, costUsd, model, provider, requests: 1 }, 2400 + 700 * round);
         log.recordRequest(caller, { durationMs: 1, method: "GET", path: "/v1/snapshot", status: 200 });
         log.recordRequest(undefined, { durationMs: 1, method: "GET", path: "/v1/snapshot", status: 403 });
+    }
+    for (const [index, client] of SEED_CLIENTS.entries()) {
+        const entries = SEED_MODELS.slice(index % SEED_MODELS.length).map(({ costUsd, model, provider }) => ({
+            at: 0,
+            cacheReadTokens: 210_000,
+            cacheWriteTokens: 18_500,
+            costUsd: costUsd * 128,
+            inputTokens: 482_000 - 60_000 * index,
+            model,
+            outputTokens: 96_400,
+            provider,
+            requests: 128,
+        }));
+        log.recordUsage(client, entries);
     }
     log.close();
 }
@@ -309,7 +249,6 @@ test("refreshes README screenshots from the live UI", async () => {
                         : undefined,
             },
         });
-        await seedClientUsage(app.baseUrl);
 
         browser = await chromium.launch({ executablePath: chromiumPath, headless: true });
         context = await browser.newContext({ deviceScaleFactor: 2, viewport: { height: 1300, width: 1440 } });
@@ -382,32 +321,12 @@ test("refreshes README screenshots from the live UI", async () => {
             .getByRole("columnheader", { name: "Provider" })
             .waitFor({ state: "visible", timeout: 15_000 });
 
-        const credentialLimits = usageSection.locator(".usage-block").nth(0);
-        const clientActivity = usageSection.locator(".usage-block").nth(1);
-        await Promise.all([
-            credentialLimits.locator(".table-frame").locator("table, .empty-state").waitFor({
-                state: "visible",
-                timeout: 30_000,
-            }),
-            clientActivity.locator(".table-frame").locator("table, .empty-state").waitFor({
-                state: "visible",
-                timeout: 30_000,
-            }),
-        ]);
         await page.waitForFunction(
-            (expected) => {
-                const blocks = document.querySelectorAll('section[aria-labelledby="usage-heading"] .usage-block');
-                return blocks[0]?.querySelectorAll("table tbody tr").length === expected;
-            },
-            MOCK_ACCOUNT_COUNT * LIMITS_PER_MOCK_ACCOUNT,
-            { timeout: 30_000 },
-        );
-        await page.waitForFunction(
-            (expected) => {
-                const blocks = document.querySelectorAll('section[aria-labelledby="usage-heading"] .usage-block');
-                return blocks[1]?.querySelectorAll("table tbody tr").length === expected;
-            },
-            buildSeedClientUsageReports().length,
+            ({ clients, limits }) =>
+                document.querySelectorAll('section[aria-labelledby="usage-heading"] table tbody tr').length ===
+                    limits &&
+                document.querySelectorAll('section[aria-labelledby="activity-heading"] table').length === clients,
+            { clients: SEED_CLIENT_GROUPS, limits: MOCK_ACCOUNT_COUNT * LIMITS_PER_MOCK_ACCOUNT },
             { timeout: 30_000 },
         );
 

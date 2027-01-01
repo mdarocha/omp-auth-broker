@@ -13,6 +13,7 @@ import { RequestsPage } from "./components/RequestsPage";
 import { Section } from "./components/Section";
 import { Usage } from "./components/Usage";
 import { useAsyncData } from "./lib/useAsyncData";
+import { usePath } from "./lib/router";
 import { VaultProvider } from "./state/VaultContext";
 import { YourAccess } from "./components/YourAccess";
 
@@ -78,7 +79,7 @@ function Overview() {
 }
 
 function App() {
-    const isRequestsPage = location.pathname === REQUESTS_PATH;
+    const isRequestsPage = usePath() === REQUESTS_PATH;
     return (
         <div className={isRequestsPage ? "shell shell--wide" : "shell"}>
             <main>{isRequestsPage ? <RequestsPage /> : <Overview />}</main>

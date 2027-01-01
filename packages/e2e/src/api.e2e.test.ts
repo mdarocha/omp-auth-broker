@@ -72,11 +72,13 @@ test.serial(
 
             const providers = await requestJson(client.get("api/providers"), providersSchema);
             expect(providers).toContainEqual({
+                icon: null,
                 id: mockProviderId,
                 name: "Mock Provider",
                 pasteCode: false,
                 pasteKey: false,
             });
+            expect(providers.find(({ id }) => id === "anthropic")?.icon).toMatch(/^<svg [\s\S]*<\/svg>$/);
 
             await requestJson(client.get("api/usage"), usageSchema);
 

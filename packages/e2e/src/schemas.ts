@@ -87,6 +87,7 @@ export const clientUsageSummarySchema = z
 
 export const providerSchema = z
     .object({
+        icon: z.string().nullable(),
         id: z.string(),
         name: z.string(),
         pasteCode: z.boolean(),

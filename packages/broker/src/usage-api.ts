@@ -3,6 +3,7 @@ import type { AuthStorage } from "@oh-my-pi/pi-ai";
 import { createHash } from "node:crypto";
 import { logger } from "@oh-my-pi/pi-utils";
 import { logIncomingRequest } from "./request-log";
+import { PROVIDER_ICONS } from "../../ui/src/lib/providerIcons";
 import { resolveUsedFraction } from "@oh-my-pi/pi-ai/usage";
 import { USAGE_WINDOW_MS } from "./activity";
 import type { UsageApiSettings } from "./settings";
@@ -65,10 +66,14 @@ function summarizeClients(storage: AuthStorage) {
 
 async function usageResponse(request: Request, storage: AuthStorage): Promise<Response> {
     const reports = (await storage.usage.reports({ background: true, signal: request.signal })) ?? [];
+    const last30Days = summarizeClients(storage);
+    const limits = reports.flatMap(describeLimits);
+    const providers = new Set([...Object.keys(last30Days), ...limits.map(({ provider }) => provider)]);
     return json({
         generatedAt: toIsoTime(Date.now()),
-        last30Days: summarizeClients(storage),
-        limits: reports.flatMap(describeLimits),
+        last30Days,
+        limits,
+        providers: Object.fromEntries([...providers].map((id) => [id, { icon: PROVIDER_ICONS[id] ?? null }])),
     });
 }
 

@@ -251,11 +251,17 @@ A device outside the tailnet can read quota usage from a second listener that se
             "usedPercent": null,
             "window": null
         }
-    ]
+    ],
+    "providers": {
+        "anthropic": { "icon": "<svg fill=\"currentColor\" viewBox=\"0 0 24 24\" …>…</svg>" },
+        "openrouter": { "icon": "<svg fill=\"currentColor\" viewBox=\"0 0 24 24\" …>…</svg>" }
+    }
 }
 ```
 
 `account` is a hash that tells several accounts of one provider apart. `used`, `limit` and `remaining` are in `unit`. Values the provider does not report are `null`. Limits are cached for 5 minutes, so polling more often gains nothing.
+
+`providers` has an entry for every provider in `last30Days` or `limits`. `icon` is the provider's logo as SVG markup, drawn in `currentColor` so a client can paint it in its own text colour, or `null` for a provider without a logo. `GET /api/providers` on the tailnet has the same `icon` field.
 
 In Home Assistant, read it with the [RESTful integration](https://www.home-assistant.io/integrations/rest/). Check `/usage` for the provider and window names of your accounts:
 

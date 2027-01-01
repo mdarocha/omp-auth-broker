@@ -25,6 +25,7 @@ const COLUMNS: Column<RecordedRequest>[] = [
     {
         key: "model",
         header: "Model",
+        className: "model",
         cell: ({ model, provider }) => (model && provider ? <ProviderName providerId={provider} label={model} /> : "—"),
     },
     { key: "provider", header: "Provider", cell: ({ provider }) => provider ?? "—" },

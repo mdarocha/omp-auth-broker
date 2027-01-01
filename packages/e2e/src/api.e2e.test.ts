@@ -6,7 +6,6 @@ import { startTestApp } from "./fixture";
 import type { z } from "zod";
 
 import {
-    apiUsageSchema,
     clientUsageSummarySchema,
     credentialRefreshSchema,
     healthzSchema,
@@ -79,7 +78,7 @@ test.serial(
                 pasteKey: false,
             });
 
-            await requestJson(client.get("api/usage"), apiUsageSchema);
+            await requestJson(client.get("api/usage"), usageSchema);
 
             const login = await requestJson(
                 client.post("api/login", { json: { provider: mockProviderId } }),

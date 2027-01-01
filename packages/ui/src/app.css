@@ -132,7 +132,6 @@ main {
 
 .label,
 .updated,
-.subhead span,
 .build-info {
     margin: 0;
     font-family: "JetBrains Mono", monospace;
@@ -159,6 +158,13 @@ p {
     justify-content: space-between;
     gap: var(--space-5);
     margin-bottom: var(--space-4);
+}
+
+.section__tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
 }
 
 .section__head h2 {
@@ -218,6 +224,36 @@ p {
 .button--secondary:hover:not(:disabled) {
     border-color: var(--fg-faint);
     background: var(--bg-elev-2);
+}
+
+.segmented {
+    display: inline-flex;
+    gap: 2px;
+    min-width: 0;
+    margin: 0;
+    padding: 2px;
+    border: 1px solid var(--rule-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev);
+}
+
+.segmented button {
+    padding: var(--space-1) var(--space-3);
+    border: 0;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: var(--fg-dim);
+    font-size: 0.8125rem;
+    cursor: pointer;
+}
+
+.segmented button:hover {
+    color: var(--fg);
+}
+
+.segmented button[aria-pressed="true"] {
+    background: oklch(100% 0 0/0.12);
+    color: var(--fg);
 }
 
 .icon-button {
@@ -752,29 +788,6 @@ td small {
     color: var(--fg-faint);
 }
 
-.usage-block + .usage-block {
-    margin-top: var(--space-6);
-}
-
-.subhead {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-4);
-    margin-bottom: var(--space-3);
-    padding-inline: var(--space-1);
-}
-
-.subhead h3 {
-    margin: 0;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 0.6875rem;
-    font-weight: 500;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--fg-dim);
-}
-
 .usage-amount progress {
     display: block;
     width: 7rem;
@@ -815,6 +828,17 @@ td small {
 .request-table td {
     padding-block: var(--space-2);
     white-space: nowrap;
+}
+
+/* Long paths and model names wrap, so that the table never outgrows its frame. */
+.request-table--fit th,
+.request-table--fit td {
+    padding-inline: var(--space-3);
+}
+
+.request-table--fit .mono,
+.request-table--fit .model {
+    white-space: normal;
 }
 
 .request-table .mono {
@@ -960,6 +984,10 @@ footer {
     th,
     td {
         padding-inline: var(--space-3);
+    }
+
+    .request-table--fit td {
+        white-space: normal;
     }
 }
 

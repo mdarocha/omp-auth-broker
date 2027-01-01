@@ -110,6 +110,20 @@ describe("activity log", () => {
         expect(log.recentRequests("")).toEqual([]);
     });
 
+    test("counts nodes with the same tags as one client, and a user's devices separately", () => {
+        for (const node of ["runner-1.example.ts.net", "runner-2.example.ts.net"]) {
+            log.recordUsage({ id: "tag:ci", kind: "tagged", node, tags: ["tag:ci"] }, [modelCall("claude", 10)]);
+        }
+        log.recordUsage({ ...ALICE, node: "desktop.example.ts.net" }, [modelCall("claude", 5)]);
+        log.recordUsage({ ...ALICE, node: "laptop.example.ts.net" }, [modelCall("claude", 1)]);
+
+        expect(log.usageByCaller()).toMatchObject([
+            { caller: "tag:ci", node: null, requests: 2, tokens: 50 },
+            { caller: ALICE.id, node: "desktop.example.ts.net", requests: 1, tokens: 20 },
+            { caller: ALICE.id, node: "laptop.example.ts.net", requests: 1, tokens: 16 },
+        ]);
+    });
+
     test("drops the oldest requests only once the database is too big, and never usage in its window", async () => {
         log.recordUsage(ALICE, [modelCall("claude", 1)]);
         for (let index = 0; index < 10_000; index += 1) {

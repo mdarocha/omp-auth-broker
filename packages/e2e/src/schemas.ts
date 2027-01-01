@@ -96,12 +96,6 @@ export const providerSchema = z
 
 export const providersSchema = z.array(providerSchema);
 
-export const apiUsageSchema = usageSchema
-    .extend({
-        clients: z.array(clientUsageSchema),
-    })
-    .passthrough();
-
 export const loginStartSchema = z
     .object({
         needsCode: z.boolean(),

@@ -17,7 +17,6 @@ import type { Caller } from "./identity";
 import type { ControlContext } from "./control";
 import type { EndpointTable } from "./endpoint";
 import { getBuildCommit } from "./build-info";
-import { USAGE_WINDOW_MS } from "./activity";
 
 const REMOVED_CAUSE = "removed via web ui";
 /** Matches no recorded caller. */
@@ -110,39 +109,18 @@ interface UsagePayload {
     reports: unknown;
 }
 
-interface ClientsPayload {
-    clients: unknown;
-}
-
 function isUsagePayload(value: unknown): value is UsagePayload {
     return isRecord(value) && "generatedAt" in value && "reports" in value;
 }
 
-function isClientsPayload(value: unknown): value is ClientsPayload {
-    return isRecord(value) && "clients" in value;
-}
-
 async function usageRoute(context: ControlContext): Promise<Response> {
-    const sinceMs = Date.now() - USAGE_WINDOW_MS;
-    const [usageResponse, clientsResponse] = await Promise.all([
-        fetchBroker(context.brokerBase, "/v1/usage"),
-        fetchBroker(context.brokerBase, `/v1/usage/clients?sinceMs=${sinceMs}`),
-    ]);
-
-    if (!usageResponse.ok || !clientsResponse.ok) {
+    const response = await fetchBroker(context.brokerBase, "/v1/usage");
+    const payload: unknown = response.ok ? await response.json() : undefined;
+    if (!isUsagePayload(payload)) {
         return json({ error: "The internal broker could not provide usage data" }, 502);
     }
 
-    const [usagePayload, clientsPayload] = await Promise.all([usageResponse.json(), clientsResponse.json()]);
-    if (!isUsagePayload(usagePayload) || !isClientsPayload(clientsPayload)) {
-        return json({ error: "The internal broker could not provide usage data" }, 502);
-    }
-
-    return json({
-        clients: clientsPayload.clients,
-        generatedAt: usagePayload.generatedAt,
-        reports: usagePayload.reports,
-    });
+    return json({ generatedAt: payload.generatedAt, reports: payload.reports });
 }
 
 function startLoginFlow(context: ControlContext, provider: OAuthProviderId): Promise<LoginStartResult> {

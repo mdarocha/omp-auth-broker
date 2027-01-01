@@ -1,16 +1,21 @@
 import type { AccessControl, CallerAccess } from "./access";
+import { answerWithFallback, fallbackModels } from "./model-fallback";
+import { answerWithWebSearch, wantsWebSearch } from "./web-search";
 import type { AuthGatewayClientScope, AuthGatewayRouter, ModelResolveOptions } from "@oh-my-pi/pi-ai/auth-gateway";
 import type { AuthStorage, Model, ObservedUsageEntry, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
 import { denied, describeCaller } from "./gate";
 import { getBundledModel, getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { isRecord, json, rejectCrossSite } from "./http";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { buildModelProviderPriorityRank } from "@oh-my-pi/pi-catalog/identity";
 import type { Caller } from "./identity";
 import type { ClientUsageIdentity } from "@oh-my-pi/pi-ai/usage";
 import { createAuthGatewayRouter } from "@oh-my-pi/pi-ai/auth-gateway";
 import { modelKind } from "@oh-my-pi/pi-catalog/types";
-import { rejectCrossSite } from "./http";
+import { resolveClientIdentity } from "@oh-my-pi/pi-ai/auth-gateway/http";
 
+const CHAT_COMPLETIONS_PATH = "/v1/chat/completions";
+const BAD_REQUEST = 400;
 const PROVIDER_RANK = buildModelProviderPriorityRank();
 
 function rankOf(provider: string): number {
@@ -84,18 +89,76 @@ function callerScope(caller: Caller, { isAvailable }: CallerAccess): AuthGateway
     };
 }
 
-export async function handleInferenceRequest(
+function withBody(request: Request, body: string): Request {
+    const headers = new Headers(request.headers);
+    headers.delete("content-length");
+    return new Request(request.url, { body, headers, method: request.method, signal: request.signal });
+}
+
+function parseJson(text: string): unknown {
+    try {
+        return JSON.parse(text);
+    } catch {
+        return undefined;
+    }
+}
+
+interface InferenceContext {
+    access: AccessControl;
+    router: AuthGatewayRouter;
+    storage: AuthStorage;
+}
+
+interface Answerer {
+    isAvailable: (provider: string) => boolean;
+    route: (request: Request) => Promise<Response>;
+    storage: AuthStorage;
+}
+
+/** Answers a POST request, with its fallback models and, in Chat Completions, web search. */
+async function answerPost(request: Request, { isAvailable, route, storage }: Answerer): Promise<Response> {
+    const text = await request.text();
+    const body = parseJson(text);
+    // The router explains what is wrong with a malformed body.
+    if (!isRecord(body) || typeof body.model !== "string") {
+        return route(withBody(request, text));
+    }
+
+    const isSearching = new URL(request.url).pathname === CHAT_COMPLETIONS_PATH && wantsWebSearch(body);
+    if (isSearching && body.stream === true) {
+        const message = "web_search needs a request without streaming";
+        return json({ error: { message, type: "invalid_request_error" } }, BAD_REQUEST);
+    }
+
+    return answerWithFallback(body.model, fallbackModels(request.headers), (id) => {
+        const complete = (attempt: Record<string, unknown>): Promise<Response> =>
+            route(withBody(request, JSON.stringify({ ...attempt, model: id })));
+        const model = resolveModel(storage, id, { accepts: ({ provider }) => isAvailable(provider) });
+        if (!isSearching || !model) {
+            return complete(body);
+        }
+
+        const client = resolveClientIdentity(request.headers);
+        return answerWithWebSearch(body, { client, isAvailable, model, signal: request.signal, storage }, complete);
+    });
+}
+
+export function handleInferenceRequest(
     request: Request,
     caller: Caller | undefined,
-    { access, router }: { access: AccessControl; router: AuthGatewayRouter },
-): Promise<Response> {
+    { access, router, storage }: InferenceContext,
+): Response | Promise<Response> {
     const callerAccess = access.evaluate(caller);
-    if (!callerAccess.known) {
-        return denied(caller, "use it");
+    const refused = callerAccess.known ? rejectCrossSite(request) : denied(caller, "use it");
+    if (refused) {
+        return refused;
     }
 
     const scope = caller && access.enabled ? callerScope(caller, callerAccess) : undefined;
-    return rejectCrossSite(request) ?? router.route(request, describeCaller(caller), scope);
+    const route = (attempt: Request): Promise<Response> => router.route(attempt, describeCaller(caller), scope);
+    return request.method === "POST"
+        ? answerPost(request, { isAvailable: callerAccess.isAvailable, route, storage })
+        : route(request);
 }
 
 /** Record usage the inference router observes, which omp's local store drops, per client and per request. */

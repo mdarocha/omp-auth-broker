@@ -89,7 +89,7 @@ function startPublicServer(
     context: ControlContext,
     router: AuthGatewayRouter,
 ): Bun.Server<undefined> {
-    const { access, activity } = context;
+    const { access, activity, storage } = context;
     const respond = createResponder({
         access,
         activity,
@@ -98,7 +98,7 @@ function startPublicServer(
     });
     const inference: Endpoint = {
         audience: "everyone",
-        handle: (request, caller) => handleInferenceRequest(request, caller, { access, router }),
+        handle: (request, caller) => handleInferenceRequest(request, caller, { access, router, storage }),
     };
     const broker = respond<Request>({
         audience: "everyone",

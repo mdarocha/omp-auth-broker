@@ -3,6 +3,7 @@ import { clientName, groupUsage } from "../lib/usageGroups";
 import { formatCount, formatDollars } from "../lib/format";
 import { AsyncSection } from "./AsyncSection";
 import type { Column } from "./DataTable";
+import type { ComponentChildren } from "preact";
 import { DataTable } from "./DataTable";
 import { DateWithAge } from "./DateWithAge";
 import { EmptyState } from "./EmptyState";
@@ -11,21 +12,9 @@ import { Section } from "./Section";
 import type { UsageGroup } from "../lib/usageGroups";
 import { useState } from "preact/hooks";
 
-const MAX_NAMES = 3;
+type Totals = Pick<CallerUsage, "costUsd" | "lastSeen" | "requests" | "tokens">;
 
-/** The names with the most tokens, and how many more there are. All of them are in the tooltip. */
-function Names({ rows, nameOf }: { rows: CallerUsage[]; nameOf: (row: CallerUsage) => string }) {
-    const names = [...new Set(rows.map(nameOf))];
-    const hiddenCount = names.length - MAX_NAMES;
-    return (
-        <span title={names.join("\n")}>
-            {names.slice(0, MAX_NAMES).join(", ")}
-            {hiddenCount > 0 && ` +${hiddenCount} more`}
-        </span>
-    );
-}
-
-const TOTAL_COLUMNS: Column<UsageGroup>[] = [
+const TOTAL_COLUMNS: Column<Totals>[] = [
     { key: "calls", header: "Calls", className: "numeric", cell: ({ requests }) => formatCount(requests) },
     {
         key: "tokens",
@@ -42,52 +31,50 @@ const TOTAL_COLUMNS: Column<UsageGroup>[] = [
     },
 ];
 
-interface Grouping {
-    columns: Column<UsageGroup>[];
-    keyOf: (row: CallerUsage) => string;
-    label: string;
+function Client(row: CallerUsage) {
+    return (
+        <>
+            <span title={row.node ?? undefined}>{clientName(row)}</span>
+            {row.node && <small>{row.caller}</small>}
+        </>
+    );
 }
 
+function Model({ model, provider }: CallerUsage) {
+    return (
+        <>
+            <ProviderName providerId={provider} label={model} />
+            <small>{provider}</small>
+        </>
+    );
+}
+
+interface Grouping {
+    /** The other dimension, one row per value in each group's table. */
+    column: Column<CallerUsage>;
+    heading: (row: CallerUsage) => ComponentChildren;
+    keyOf: (row: CallerUsage) => string;
+    label: string;
+    rowKey: (row: CallerUsage) => string;
+}
+
+const clientKey = ({ caller, node }: CallerUsage): string => `${caller} ${node ?? ""}`;
+const modelKey = ({ model, provider }: CallerUsage): string => `${provider} ${model}`;
+
 const BY_CLIENT: Grouping = {
-    columns: [
-        {
-            key: "client",
-            header: "Client",
-            cell: ({ rows: [row] }) => (
-                <>
-                    <span title={row.node ?? undefined}>{clientName(row)}</span>
-                    {row.node && <small>{row.caller}</small>}
-                </>
-            ),
-        },
-        {
-            key: "models",
-            header: "Models",
-            cell: ({ rows }) => <Names rows={rows} nameOf={({ model }) => model} />,
-        },
-        ...TOTAL_COLUMNS,
-    ],
-    keyOf: ({ caller, node }) => `${caller} ${node ?? ""}`,
+    column: { key: "model", header: "Model", cell: Model },
+    heading: Client,
+    keyOf: clientKey,
     label: "By client",
+    rowKey: modelKey,
 };
 
 const BY_MODEL: Grouping = {
-    columns: [
-        {
-            key: "model",
-            header: "Model",
-            cell: ({ rows: [{ model, provider }] }) => (
-                <>
-                    <ProviderName providerId={provider} label={model} />
-                    <small>{provider}</small>
-                </>
-            ),
-        },
-        { key: "clients", header: "Clients", cell: ({ rows }) => <Names rows={rows} nameOf={clientName} /> },
-        ...TOTAL_COLUMNS,
-    ],
-    keyOf: ({ model, provider }) => `${provider} ${model}`,
+    column: { key: "client", header: "Client", cell: Client },
+    heading: Model,
+    keyOf: modelKey,
     label: "By model",
+    rowKey: clientKey,
 };
 
 function GroupingSwitch({ current, onChange }: { current: Grouping; onChange: (grouping: Grouping) => void }) {
@@ -104,6 +91,28 @@ function GroupingSwitch({ current, onChange }: { current: Grouping; onChange: (g
                 </button>
             ))}
         </fieldset>
+    );
+}
+
+function GroupTable({ group, grouping }: { group: UsageGroup; grouping: Grouping }) {
+    return (
+        <DataTable
+            caption={grouping.heading(group.rows[0])}
+            className="activity-table"
+            columns={[grouping.column, ...TOTAL_COLUMNS]}
+            footer={
+                <tr>
+                    <th scope="row">Total</th>
+                    {TOTAL_COLUMNS.map(({ cell, className, header, key }) => (
+                        <td key={key} className={className} data-label={header}>
+                            {cell(group)}
+                        </td>
+                    ))}
+                </tr>
+            }
+            rowKey={grouping.rowKey}
+            rows={group.rows}
+        />
     );
 }
 
@@ -133,13 +142,11 @@ export function ClientActivity({ activity }: { activity: AsyncState<Activity> })
                         />
                     }
                 >
-                    {({ usage }) => (
-                        <DataTable
-                            columns={grouping.columns}
-                            rowKey={({ key }) => key}
-                            rows={groupUsage(usage, grouping.keyOf)}
-                        />
-                    )}
+                    {({ usage }) =>
+                        groupUsage(usage, grouping.keyOf).map((group) => (
+                            <GroupTable key={group.key} group={group} grouping={grouping} />
+                        ))
+                    }
                 </AsyncSection>
             </div>
         </Section>

@@ -115,7 +115,7 @@ function normalizeVolatileTimestamps(): void {
     document.querySelectorAll('section[aria-labelledby="usage-heading"] table tbody tr').forEach((row) => {
         setAbsoluteRelative(row.querySelector("td.numeric:not(.usage-amount)")); // Reset
     });
-    document.querySelectorAll('section[aria-labelledby="activity-heading"] table tbody tr').forEach((row) => {
+    document.querySelectorAll('section[aria-labelledby="activity-heading"] :is(tbody, tfoot) tr').forEach((row) => {
         setAbsoluteRelative(row.querySelector("td:last-child"));
     });
     // How often the UI polled during the login, and how long the broker took to answer, differs between runs.
@@ -152,7 +152,7 @@ const SEED_CLIENTS: Caller[] = [
     { id: "tag:ci", kind: "tagged", node: "runner-2.example.ts.net", tags: ["tag:ci"] },
 ];
 /** `SEED_CLIENTS` without the second runner, which shares its tag with the first. */
-const SEED_CLIENT_ROWS = 3;
+const SEED_CLIENT_GROUPS = 3;
 
 async function seedRequests(): Promise<void> {
     const log = await openActivityLog();
@@ -325,9 +325,8 @@ test("refreshes README screenshots from the live UI", async () => {
             ({ clients, limits }) =>
                 document.querySelectorAll('section[aria-labelledby="usage-heading"] table tbody tr').length ===
                     limits &&
-                document.querySelectorAll('section[aria-labelledby="activity-heading"] table tbody tr').length ===
-                    clients,
-            { clients: SEED_CLIENT_ROWS, limits: MOCK_ACCOUNT_COUNT * LIMITS_PER_MOCK_ACCOUNT },
+                document.querySelectorAll('section[aria-labelledby="activity-heading"] table').length === clients,
+            { clients: SEED_CLIENT_GROUPS, limits: MOCK_ACCOUNT_COUNT * LIMITS_PER_MOCK_ACCOUNT },
             { timeout: 30_000 },
         );
 

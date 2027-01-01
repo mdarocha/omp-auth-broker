@@ -22,8 +22,11 @@ interface Sorting {
 }
 
 interface DataTableProps<T> {
+    caption?: ComponentChildren;
     className?: string;
     columns: Column<T>[];
+    /** Rows after the data, such as totals. */
+    footer?: ComponentChildren;
     rowKey: (row: T) => number | string;
     rows: T[];
     /** Without it, no column can be sorted. */
@@ -52,9 +55,10 @@ function HeaderCell<T>({ column, sorting }: { column: Column<T>; sorting?: Sorti
     );
 }
 
-export function DataTable<T>({ className, columns, rowKey, rows, sorting }: DataTableProps<T>) {
+export function DataTable<T>({ caption, className, columns, footer, rowKey, rows, sorting }: DataTableProps<T>) {
     return (
         <table className={className}>
+            {caption && <caption>{caption}</caption>}
             <thead>
                 <tr>
                     {columns.map((column) => (
@@ -73,6 +77,7 @@ export function DataTable<T>({ className, columns, rowKey, rows, sorting }: Data
                     </tr>
                 ))}
             </tbody>
+            {footer && <tfoot>{footer}</tfoot>}
         </table>
     );
 }

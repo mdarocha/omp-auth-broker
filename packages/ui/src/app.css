@@ -816,6 +816,53 @@ td small {
     border-radius: 999px;
 }
 
+/* Client activity */
+
+/* Fixed widths line the columns of the groups' tables up. */
+.activity-table {
+    table-layout: fixed;
+}
+
+.activity-table caption {
+    padding: var(--space-4) var(--space-4) var(--space-2);
+    color: var(--fg);
+    font-size: 0.9375rem;
+    font-weight: 550;
+    text-align: left;
+}
+
+.activity-table + .activity-table caption {
+    border-top: 1px solid var(--rule-strong);
+}
+
+.activity-table caption small {
+    display: block;
+    margin-top: 2px;
+    color: var(--fg-faint);
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+
+.activity-table th:nth-child(2),
+.activity-table th:nth-child(4) {
+    width: 7rem;
+}
+
+.activity-table th:nth-child(3) {
+    width: 9rem;
+}
+
+.activity-table th:nth-child(5) {
+    width: 13rem;
+}
+
+.activity-table tfoot th,
+.activity-table tfoot td {
+    border-top: 1px solid var(--rule-strong);
+    border-bottom: 0;
+    color: var(--fg);
+}
+
 /* Requests */
 
 .request-table th {
@@ -1027,9 +1074,16 @@ footer {
         display: none;
     }
 
+    .table-frame caption,
     .table-frame tbody,
-    .table-frame tr {
+    .table-frame tfoot,
+    .table-frame tr,
+    .activity-table tfoot th {
         display: block;
+    }
+
+    .activity-table th {
+        width: auto;
     }
 
     .table-frame tr {

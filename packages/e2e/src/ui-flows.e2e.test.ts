@@ -142,14 +142,17 @@ test.serial(
         withUi(
             async ({ page }) => {
                 const activity = page.getByRole("region", { name: "Client activity" });
-                await activity.getByRole("row", { name: /^desktop ada.* 2 1,235,567 \$2\.00/ }).waitFor();
-                await activity.getByRole("row", { name: /^tag:ci claude-sonnet-5 1 1,000/ }).waitFor();
+                const desktop = activity.getByRole("table", { name: /^desktop ada/ });
+                await desktop.getByRole("row", { name: /^Total 2 1,235,567 \$2\.00/ }).waitFor();
+                await desktop.getByRole("row", { name: /^claude-sonnet-5 anthropic 1 1,000 \$1\.00/ }).waitFor();
+                const ci = activity.getByRole("table", { name: "tag:ci" });
+                await ci.getByRole("row", { name: /^Total 1 1,000 \$1\.00/ }).waitFor();
 
                 await activity.getByRole("button", { name: "By model" }).click();
-                await activity
-                    .getByRole("row", { name: /claude-sonnet-5 anthropic desktop, tag:ci 2 2,000/ })
-                    .waitFor();
-                expect(await activity.getByRole("row").count()).toBe(3);
+                const sonnet = activity.getByRole("table", { name: "claude-sonnet-5 anthropic" });
+                await sonnet.getByRole("row", { name: /^Total 2 2,000 \$2\.00/ }).waitFor();
+                await sonnet.getByRole("row", { name: /^tag:ci 1 1,000/ }).waitFor();
+                expect(await activity.getByRole("table").count()).toBe(2);
             },
             { seed: seedActivity },
         ),

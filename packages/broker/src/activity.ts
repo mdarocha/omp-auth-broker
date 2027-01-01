@@ -157,8 +157,11 @@ function createWriters(database: Database): Pick<ActivityLog, "recordModelCall" 
          VALUES ($at, $caller, $node, $method, $path, $status, $durationMs)`,
     );
     const updateRequest = database.query(
-        `UPDATE requests SET provider = $provider, model = $model, input_tokens = $inputTokens,
-         output_tokens = $outputTokens, cost_usd = $costUsd, duration_ms = $durationMs WHERE id = $id`,
+        // A request with web searches makes several model calls. The last one is the reply.
+        `UPDATE requests SET provider = $provider, model = $model,
+         input_tokens = COALESCE(input_tokens, 0) + $inputTokens,
+         output_tokens = COALESCE(output_tokens, 0) + $outputTokens,
+         cost_usd = COALESCE(cost_usd, 0) + $costUsd, duration_ms = $durationMs WHERE id = $id`,
     );
     const insertUsage = database.query(
         "INSERT INTO usage VALUES ($at, $caller, $node, $provider, $model, $requests, $tokens, $costUsd)",

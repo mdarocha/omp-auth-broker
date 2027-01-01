@@ -76,6 +76,25 @@ Tokens and cost appear in the Usage section under the broker's host name, or und
 
 With an [ACL](#access-control), a caller can use the providers granted to it. `/v1/models` lists only those with budget left, and a model that no available provider has answers `404`.
 
+### Fallback models
+
+`X-Fallback-Models` lists models to try, in order, when the one in the request fails:
+
+```sh
+curl http://127.0.0.1:8765/v1/chat/completions \
+    -H 'content-type: application/json' \
+    -H 'x-fallback-models: github-copilot/claude-sonnet-5.5, openrouter/deepseek/deepseek-v4-flash' \
+    -d '{"model":"anthropic/claude-sonnet-5-6","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+Any error moves on to the next model, including a spent limit and a `400`, which providers also send for a single model's limits. If all of them fail, you get the last error. `model` in the reply names the one that answered. A streamed request falls back only until the stream starts, and most provider errors arrive after that.
+
+### Web search
+
+`POST /v1/chat/completions` accepts `{"type":"web_search"}` in `tools`, as LiteLLM does. The broker runs the searches with omp's web search and returns the finished reply, so the client sees no search calls. This works with every model that can call tools, but not with `"stream": true`.
+
+Searches go to the provider of the model that answers, then to Exa, then to public search engines. Exa and the public engines need no account, and get the search query. With an ACL, searches use only the providers and keys the caller may use. Tokens of a provider's own search count towards the caller's usage, but its fee per search does not.
+
 Some providers do not allow a subscription login in other tools. Check their terms before you point other clients at one.
 
 ## CLI

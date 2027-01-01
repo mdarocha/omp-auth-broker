@@ -56,6 +56,23 @@ function packageNameAndVersion(locator: string, key: string): [string, string] {
     return [name, version];
 }
 
+/** Package names along a lock key: `a/@scope/b` is `@scope/b` nested in `a`. */
+function keyPath(key: string): string[] {
+    return key.match(/@[^/]+\/[^/]+|[^/]+/g) ?? [];
+}
+
+/** Key of the copy of `name` that the package at `parentKey` gets: the nearest one up its path. */
+function resolveKey(catalog: Map<string, PackageDescriptor>, parentKey: string, name: string): string {
+    const path = keyPath(parentKey);
+    for (let depth = path.length; depth >= 0; depth -= 1) {
+        const key = [...path.slice(0, depth), name].join("/");
+        if (catalog.has(key)) {
+            return key;
+        }
+    }
+    return fail(`dependency ${JSON.stringify(name)} is absent from bun.lock packages`);
+}
+
 function descriptor(key: string, value: unknown): PackageDescriptor {
     if (!Array.isArray(value) || value.length !== 4) {
         fail(`package ${JSON.stringify(key)} must be a Bun lock v1 package tuple`);
@@ -175,17 +192,7 @@ async function convert(lockPath: string, root: string, manifests: ManifestSpec[]
         ([, value]) => !Array.isArray(value) || !String(value[0]).includes("@workspace:"),
     );
     for (const [key, value] of packageEntries) {
-        const entry = descriptor(key, value);
-        const previous = catalog.get(entry.name);
-        if (previous !== undefined && previous.version !== entry.version) {
-            fail(
-                `ambiguous duplicate versions for ${JSON.stringify(entry.name)}: ${previous.version} and ${entry.version}`,
-            );
-        }
-        if (previous !== undefined && previous.key !== entry.key) {
-            fail(`ambiguous duplicate package entries for ${JSON.stringify(entry.name)}`);
-        }
-        catalog.set(entry.name, entry);
+        catalog.set(key, descriptor(key, value));
     }
 
     const dependencies: Record<string, string> = {};
@@ -194,22 +201,22 @@ async function convert(lockPath: string, root: string, manifests: ManifestSpec[]
     }
 
     const reached = new Map<string, boolean>();
-    const queue: Array<{ name: string; optional: boolean }> = Object.keys(dependencies).map((name) => ({
-        name,
+    const queue: Array<{ key: string; optional: boolean }> = Object.keys(dependencies).map((name) => ({
+        key: resolveKey(catalog, "", name),
         optional: false,
     }));
 
     for (let index = 0; index < queue.length; index += 1) {
-        const { name, optional } = queue[index];
-        const previous = reached.get(name);
+        const { key, optional } = queue[index];
+        const previous = reached.get(key);
         if (previous !== undefined && (!previous || optional)) {
             continue;
         }
-        reached.set(name, optional);
+        reached.set(key, optional);
 
-        const entry = catalog.get(name);
+        const entry = catalog.get(key);
         if (entry === undefined) {
-            fail(`dependency ${JSON.stringify(name)} is absent from bun.lock packages`);
+            fail(`package ${JSON.stringify(key)} is absent from bun.lock packages`);
         }
 
         const regularDependencies =
@@ -226,11 +233,11 @@ async function convert(lockPath: string, root: string, manifests: ManifestSpec[]
 
         for (const [dependency, specifier] of Object.entries(regularDependencies)) {
             assertNpmDependency(dependency, specifier, `package ${JSON.stringify(entry.key)}`);
-            queue.push({ name: dependency, optional });
+            queue.push({ key: resolveKey(catalog, key, dependency), optional });
         }
         for (const [dependency, specifier] of Object.entries(optionalDependencies)) {
             assertNpmDependency(dependency, specifier, `package ${JSON.stringify(entry.key)}`);
-            queue.push({ name: dependency, optional: true });
+            queue.push({ key: resolveKey(catalog, key, dependency), optional: true });
         }
     }
 
@@ -241,12 +248,12 @@ async function convert(lockPath: string, root: string, manifests: ManifestSpec[]
             dependencies,
         },
     };
-    for (const [name, optionalOnly] of reached) {
-        const entry = catalog.get(name);
+    for (const [key, optionalOnly] of reached) {
+        const entry = catalog.get(key);
         if (entry === undefined) {
-            fail(`dependency ${JSON.stringify(name)} is absent from bun.lock packages`);
+            fail(`package ${JSON.stringify(key)} is absent from bun.lock packages`);
         }
-        packages[`node_modules/${name}`] = packageMetadata(entry, optionalOnly);
+        packages[`node_modules/${keyPath(key).join("/node_modules/")}`] = packageMetadata(entry, optionalOnly);
     }
 
     return {

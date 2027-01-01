@@ -143,6 +143,8 @@ test("compiled executable generates a token and serves the UI", async () => {
                 process.execPath,
                 "build",
                 "--compile",
+                "--external",
+                "omp-legacy-pi-modules",
                 join(repoRoot, "packages/broker/src/main.ts"),
                 "--outfile",
                 executablePath,

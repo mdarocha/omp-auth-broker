@@ -127,7 +127,7 @@
                   manifests = runtimeManifests;
                 }
               }/node_modules/. node_modules/
-              bun build ./packages/broker/src/main.ts --compile --minify \
+              bun build ./packages/broker/src/main.ts --compile --minify --external omp-legacy-pi-modules \
                 --define process.env.OMP_AUTH_BROKER_COMMIT="'${
                   self.shortRev or (builtins.substring 0 7 (self.dirtyShortRev or "unknown"))
                 }'" \

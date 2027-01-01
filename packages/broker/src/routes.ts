@@ -17,6 +17,7 @@ import type { Caller } from "./identity";
 import type { ControlContext } from "./control";
 import type { EndpointTable } from "./endpoint";
 import { getBuildCommit } from "./build-info";
+import { PROVIDER_ICONS } from "../../ui/src/lib/providerIcons";
 
 const REMOVED_CAUSE = "removed via web ui";
 /** Matches no recorded caller. */
@@ -76,6 +77,7 @@ async function versionRoute(): Promise<Response> {
 function providersRoute(): Response {
     return json(
         getOAuthProviders().map((provider) => ({
+            icon: PROVIDER_ICONS[provider.id] ?? null,
             id: provider.id,
             name: provider.name,
             pasteCode: PASTE_CODE_LOGIN_PROVIDERS.has(provider.id),

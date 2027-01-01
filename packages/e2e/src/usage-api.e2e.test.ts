@@ -111,6 +111,17 @@ test("summarizes limits without credentials or identities", async () => {
     expect(limits[0].account).not.toBe(limits[1].account);
 });
 
+test("returns the SVG icon of each provider it names", async () => {
+    const usage = observedUsage("install-c");
+    await postToBroker("/v1/usage/observed", { ...usage, entries: [{ ...usage.entries[0], provider: "anthropic" }] });
+
+    const response = await request("/usage");
+    const { providers } = await response.json();
+    expect(Object.keys(providers).toSorted()).toEqual(["anthropic", PROVIDER]);
+    expect(providers.anthropic.icon).toMatch(/^<svg [^>]*fill="currentColor"[\s\S]*<\/svg>$/);
+    expect(providers[PROVIDER]).toEqual({ icon: null });
+});
+
 test.each(["/", "/v1/snapshot", "/v1/usage", "/api/snapshot", "/api/providers", "/usage/"])(
     "does not serve %s",
     async (path) => {

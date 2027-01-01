@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { BrokerSettings } from "../../broker/src/settings";
+import type { FetchImpl } from "@oh-my-pi/pi-ai";
 import { getConfigRootDir } from "@oh-my-pi/pi-utils";
 import { join } from "node:path";
 import { seedVaultCredential } from "../../broker/src/testing/mock-mcp-server";
 import { startTestApp } from "./fixture";
 import type { TestApp } from "./fixture";
+import { tmpdir } from "node:os";
 import { validateAcl } from "../../broker/src/acl";
 import { z } from "zod";
 
@@ -176,16 +178,23 @@ afterAll(() => {
     globalThis.fetch = realFetch;
 });
 
-async function startApp(settings?: Omit<BrokerSettings, "port">): Promise<void> {
+interface AppOptions {
+    modelFetch?: FetchImpl;
+    secondKey?: string;
+}
+
+async function startApp(settings?: Omit<BrokerSettings, "port">, options: AppOptions = {}): Promise<void> {
     upstreamKeys = [];
     upstreamBodies = [];
     upstreamReplies = [];
     searchedHosts = [];
     app = await startTestApp({
+        modelFetch: options.modelFetch,
         settings,
         seed: async () => {
             await seedVaultCredential(FIRST_PROVIDER, { key: "first-key", type: "api_key" });
-            await seedVaultCredential(SECOND_PROVIDER, { key: "second-key", type: "api_key" });
+            const secondKey = options.secondKey ?? "second-key";
+            await seedVaultCredential(SECOND_PROVIDER, { key: secondKey, type: "api_key" });
             if (settings?.acl) {
                 await seedVaultCredential("xai", { key: "xai-key", type: "api_key" });
             }
@@ -446,5 +455,67 @@ describe("with an ACL", () => {
         expect(usage).toEqual([{ caller: "limited@example.com", requests: 1, tokens: TOKENS_PER_REPLY }]);
         const statuses = requests.filter(({ path }) => path === "/v1/chat/completions").map(({ status }) => status);
         expect(new Set(statuses)).toEqual(new Set([200, 404]));
+    });
+});
+
+async function listedModels(headers: Record<string, string>): Promise<string[]> {
+    const { data } = modelsSchema.parse(await readJson("/v1/models", headers));
+    return data.map(({ id }) => id);
+}
+
+// The broker fetches the lists in the background and signals nothing when one lands.
+async function waitUntilListed(id: string, headers: Record<string, string>): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    let listed = await listedModels(headers);
+    while (!listed.includes(id)) {
+        if (Date.now() > deadline) {
+            throw new Error(`${id} was never listed`);
+        }
+        await Bun.sleep(50);
+        listed = await listedModels(headers);
+    }
+}
+
+describe("with the models the providers list", () => {
+    const listedModel = "anthropic/claude-sonnet-9";
+    let modelListRequested: PromiseWithResolvers<void>;
+
+    // ZenMux lists one model that no omp version bundles, and every other provider fails.
+    const modelFetch: FetchImpl = async (input) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.hostname !== "zenmux.ai" || !url.pathname.endsWith("/models")) {
+            return new Response(null, { status: 503 });
+        }
+        modelListRequested.resolve();
+        return Response.json({ data: [{ display_name: "Claude Sonnet 9", id: listedModel, owned_by: "anthropic" }] });
+    };
+
+    beforeEach(() => {
+        modelListRequested = Promise.withResolvers();
+    });
+
+    test("offers a listed model, keeps the bundled ones, and lets only granted callers use it", async () => {
+        await startApp({ acl: ACL }, { modelFetch });
+        const model = `${SECOND_PROVIDER}/${listedModel}`;
+        await waitUntilListed(model, MEMBER);
+
+        expect(await listedModels(MEMBER)).toContain(`${SECOND_PROVIDER}/${MODEL}`);
+        expect(await listedModels(FULL)).toContain(`${FIRST_PROVIDER}/${MODEL}`);
+        expect(await listedModels(LIMITED)).not.toContain(model);
+
+        const granted = await post("/v1/messages", { ...PROMPT, model }, MEMBER);
+        expect(granted.status).toBe(200);
+        const refused = await post("/v1/messages", { ...PROMPT, model }, LIMITED);
+        expect(refused.status).toBe(404);
+        expect(upstreamKeys).toEqual(["second-key"]);
+    });
+
+    test("never runs a stored key as a command", async () => {
+        const marker = join(tmpdir(), `omp-auth-broker-command-${crypto.randomUUID()}`);
+        await startApp(undefined, { modelFetch, secondKey: `!touch ${marker}; echo second-key` });
+        await modelListRequested.promise;
+        await post("/v1/messages", { ...PROMPT, model: `${SECOND_PROVIDER}/${MODEL}` });
+
+        expect(await Bun.file(marker).exists()).toBe(false);
     });
 });

@@ -16,12 +16,15 @@ import { runAsAuthBroker, setLogFormat } from "./logging";
 import type { ControlContext } from "./control";
 import { controlEndpoints } from "./routes";
 import { createAccessControl } from "./access";
+import { createModelCatalog } from "./model-catalog";
 import { declineMcpUpload } from "./mcp-upload";
 import { defaultUsageProvider } from "@oh-my-pi/pi-ai/usage/registry";
 import type { Endpoint } from "./endpoint";
+import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
 import { handleBrokerRequest } from "./gate";
 import { json } from "./http";
 import { loadSettings } from "./settings";
+import type { ModelCatalog } from "./model-catalog";
 import { openActivityLog } from "./activity";
 import type { ProviderPolicy } from "./provider-policy";
 import { refreshBrokerOAuthCredential } from "./mcp-refresh";
@@ -87,7 +90,7 @@ function startBroker(storage: AuthStorage): AuthBrokerServerHandle {
 function startPublicServer(
     { hostname, mcpOAuth, port, tailscaleSocket = DEFAULT_TAILSCALE_SOCKET }: BrokerSettings,
     context: ControlContext,
-    router: AuthGatewayRouter,
+    { catalog, router }: { catalog: ModelCatalog; router: AuthGatewayRouter },
 ): Bun.Server<undefined> {
     const { access, activity, storage } = context;
     const respond = createResponder({
@@ -98,7 +101,7 @@ function startPublicServer(
     });
     const inference: Endpoint = {
         audience: "everyone",
-        handle: (request, caller) => handleInferenceRequest(request, caller, { access, router, storage }),
+        handle: (request, caller) => handleInferenceRequest(request, caller, { access, catalog, router, storage }),
     };
     const broker = respond<Request>({
         audience: "everyone",
@@ -165,12 +168,13 @@ interface Servers {
 async function startServers(
     settings: BrokerSettings,
     { policy, store, storage }: AuthState,
-    resources: AsyncDisposableStack,
+    { modelFetch, resources }: { modelFetch?: FetchImpl; resources: AsyncDisposableStack },
 ): Promise<Servers> {
     const activity = resources.adopt(await openActivityLog(), (log) => log.close());
     const access = resources.adopt(createAccessControl(settings.acl, activity), (control) => control.close());
     const broker = resources.adopt(startBroker(storage), (handle) => handle.close());
-    const router = resources.adopt(createInferenceRouter(storage), (gateway) => gateway.close());
+    const catalog = resources.adopt(createModelCatalog(storage, modelFetch), (models) => models.close());
+    const router = resources.adopt(createInferenceRouter({ catalog, storage }), (gateway) => gateway.close());
     const context: ControlContext = {
         access,
         activity,
@@ -180,7 +184,9 @@ async function startServers(
         storage,
         store,
     };
-    const server = resources.adopt(startPublicServer(settings, context, router), (listener) => listener.stop(true));
+    const server = resources.adopt(startPublicServer(settings, context, { catalog, router }), (listener) =>
+        listener.stop(true),
+    );
     const usageServer = settings.usageApi && startUsageApi(settings.usageApi, storage);
     resources.defer(() => usageServer?.stop(true));
     return { server, usageServer };
@@ -188,14 +194,16 @@ async function startServers(
 
 // `authStorageOptions` is not part of `BrokerSettings` and is never read from `--settings=<path>`.
 // It exists so embedders (e.g. the e2e screenshot suite) can seed `AuthStorage` hooks like `usageProviderResolver`.
+// `modelFetch` asks providers for their models. omp's default one refuses to run in `bun test`.
 export async function startServe(
     settings: BrokerSettings,
     authStorageOptions?: AuthStorageOptions,
+    modelFetch?: FetchImpl,
 ): Promise<ServeHandle> {
     const auth = await openAuthStorage(settings.mcpOAuth ?? "broker", authStorageOptions);
     await using startup = new AsyncDisposableStack();
     startup.defer(() => auth.storage.close());
-    const { server, usageServer } = await startServers(settings, auth, startup);
+    const { server, usageServer } = await startServers(settings, auth, { modelFetch, resources: startup });
 
     const usageUrl = usageServer?.url.origin;
     const url = `http://${LOOPBACK_HOSTNAME}:${server.port}`;

@@ -1,7 +1,7 @@
+import type { AuthStorageOptions, FetchImpl } from "@oh-my-pi/pi-ai";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
-import type { AuthStorageOptions } from "@oh-my-pi/pi-ai";
 import type { BrokerSettings } from "../../broker/src/settings";
 import type { MockProviderServer } from "../../broker/src/testing/mock-provider-server";
 import { refreshDirsFromEnv } from "@oh-my-pi/pi-utils";
@@ -89,6 +89,8 @@ export interface StartTestAppOptions {
     settings?: Omit<BrokerSettings, "port">;
     /** Forwarded to `AuthStorage` for tests that need to seed usage/credential hooks. */
     authStorageOptions?: AuthStorageOptions;
+    /** Answers the broker when it asks providers for their models. Without it, the broker has only the bundled ones. */
+    modelFetch?: FetchImpl;
 }
 
 export async function startTestApp(options: StartTestAppOptions = {}): Promise<TestApp> {
@@ -99,7 +101,11 @@ export async function startTestApp(options: StartTestAppOptions = {}): Promise<T
         if (options.seed) {
             await options.seed();
         }
-        resources.serve = await startServe({ ...options.settings, port: 0 }, options.authStorageOptions);
+        resources.serve = await startServe(
+            { ...options.settings, port: 0 },
+            options.authStorageOptions,
+            options.modelFetch,
+        );
         const app: TestApp = {
             baseUrl: resources.serve.url,
             usageUrl: resources.serve.usageUrl,
@@ -107,7 +113,11 @@ export async function startTestApp(options: StartTestAppOptions = {}): Promise<T
             mockProvider,
             restart: async () => {
                 await resources.serve?.close();
-                resources.serve = await startServe({ ...options.settings, port: 0 }, options.authStorageOptions);
+                resources.serve = await startServe(
+                    { ...options.settings, port: 0 },
+                    options.authStorageOptions,
+                    options.modelFetch,
+                );
                 app.baseUrl = resources.serve.url;
                 app.usageUrl = resources.serve.usageUrl;
             },

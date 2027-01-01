@@ -4,13 +4,13 @@ import { answerWithWebSearch, wantsWebSearch } from "./web-search";
 import type { AuthGatewayClientScope, AuthGatewayRouter, ModelResolveOptions } from "@oh-my-pi/pi-ai/auth-gateway";
 import type { AuthStorage, Model, ObservedUsageEntry, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
 import { denied, describeCaller } from "./gate";
-import { getBundledModel, getBundledModels } from "@oh-my-pi/pi-catalog/models";
 import { isRecord, json, rejectCrossSite } from "./http";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { buildModelProviderPriorityRank } from "@oh-my-pi/pi-catalog/identity";
 import type { Caller } from "./identity";
 import type { ClientUsageIdentity } from "@oh-my-pi/pi-ai/usage";
 import { createAuthGatewayRouter } from "@oh-my-pi/pi-ai/auth-gateway";
+import type { ModelCatalog } from "./model-catalog";
 import { modelKind } from "@oh-my-pi/pi-catalog/types";
 import { resolveClientIdentity } from "@oh-my-pi/pi-ai/auth-gateway/http";
 
@@ -28,27 +28,27 @@ function servedProviders(storage: AuthStorage): string[] {
     return [...providers].toSorted((a, b) => rankOf(a) - rankOf(b) || a.localeCompare(b));
 }
 
-// Upstream types a model the catalog lacks as present.
-function findModel(provider: string, id: string): Model | undefined {
-    return getBundledModel(provider, id);
+interface ModelSource {
+    catalog: ModelCatalog;
+    storage: AuthStorage;
 }
 
 /** Resolve `provider/id`, or a bare `id` to the best served provider that has it. */
 function resolveModel(
-    storage: AuthStorage,
+    { catalog, storage }: ModelSource,
     id: string,
     { accepts = () => true, api }: ModelResolveOptions = {},
 ): Model | undefined {
     const providers = servedProviders(storage);
 
     const named = providers.find((provider) => id.startsWith(`${provider}/`));
-    const exact = named && findModel(named, id.slice(named.length + 1));
+    const exact = named && catalog.model(named, id.slice(named.length + 1));
     if (exact) {
         return accepts(exact) ? exact : undefined;
     }
 
     const candidates = providers
-        .map((provider) => findModel(provider, id))
+        .map((provider) => catalog.model(provider, id))
         .filter((model) => model !== undefined)
         .filter(accepts);
     const [best] = candidates;
@@ -58,13 +58,13 @@ function resolveModel(
     );
 }
 
-export function createInferenceRouter(storage: AuthStorage): AuthGatewayRouter {
+export function createInferenceRouter({ catalog, storage }: ModelSource): AuthGatewayRouter {
     return createAuthGatewayRouter({
         listModels: () =>
             servedProviders(storage)
-                .flatMap(getBundledModels)
+                .flatMap((provider) => catalog.models(provider))
                 .filter((model) => modelKind(model) === "chat"),
-        resolveModel: (id, options) => resolveModel(storage, id, options),
+        resolveModel: (id, options) => resolveModel({ catalog, storage }, id, options),
         storage,
     });
 }
@@ -103,20 +103,18 @@ function parseJson(text: string): unknown {
     }
 }
 
-interface InferenceContext {
+interface InferenceContext extends ModelSource {
     access: AccessControl;
     router: AuthGatewayRouter;
-    storage: AuthStorage;
 }
 
-interface Answerer {
+interface Answerer extends ModelSource {
     isAvailable: (provider: string) => boolean;
     route: (request: Request) => Promise<Response>;
-    storage: AuthStorage;
 }
 
 /** Answers a POST request, with its fallback models and, in Chat Completions, web search. */
-async function answerPost(request: Request, { isAvailable, route, storage }: Answerer): Promise<Response> {
+async function answerPost(request: Request, { catalog, isAvailable, route, storage }: Answerer): Promise<Response> {
     const text = await request.text();
     const body = parseJson(text);
     // The router explains what is wrong with a malformed body.
@@ -133,7 +131,7 @@ async function answerPost(request: Request, { isAvailable, route, storage }: Ans
     return answerWithFallback(body.model, fallbackModels(request.headers), (id) => {
         const complete = (attempt: Record<string, unknown>): Promise<Response> =>
             route(withBody(request, JSON.stringify({ ...attempt, model: id })));
-        const model = resolveModel(storage, id, { accepts: ({ provider }) => isAvailable(provider) });
+        const model = resolveModel({ catalog, storage }, id, { accepts: ({ provider }) => isAvailable(provider) });
         if (!isSearching || !model) {
             return complete(body);
         }
@@ -146,7 +144,7 @@ async function answerPost(request: Request, { isAvailable, route, storage }: Ans
 export function handleInferenceRequest(
     request: Request,
     caller: Caller | undefined,
-    { access, router, storage }: InferenceContext,
+    { access, catalog, router, storage }: InferenceContext,
 ): Response | Promise<Response> {
     const callerAccess = access.evaluate(caller);
     const refused = callerAccess.known ? rejectCrossSite(request) : denied(caller, "use it");
@@ -157,7 +155,7 @@ export function handleInferenceRequest(
     const scope = caller && access.enabled ? callerScope(caller, callerAccess) : undefined;
     const route = (attempt: Request): Promise<Response> => router.route(attempt, describeCaller(caller), scope);
     return request.method === "POST"
-        ? answerPost(request, { isAvailable: callerAccess.isAvailable, route, storage })
+        ? answerPost(request, { catalog, isAvailable: callerAccess.isAvailable, route, storage })
         : route(request);
 }
 

@@ -29,9 +29,25 @@ function postJson(path: string, body: unknown, headers: Record<string, string> =
     return request(path, { body: JSON.stringify(body), headers: { ...JSON_HEADERS, ...headers }, method: "POST" });
 }
 
-test.each(["/", "/api/snapshot", "/v1/snapshot"])("serves %s to loopback host names", async (path) => {
+test.each(["/", "/favicon.ico", "/api/snapshot", "/v1/snapshot"])("serves %s to loopback host names", async (path) => {
     const response = await request(path);
     expect(response.status).toBe(200);
+});
+
+test("serves the SVG, ICO and Apple touch favicons linked from the UI", async () => {
+    const page = await request("/");
+    const html = await page.text();
+    const hrefPattern = /\bhref="([^"]+)"/;
+    const hrefs = [...html.matchAll(/<link\b[^>]*\brel="(?:icon|apple-touch-icon)"[^>]*>/g)].map(
+        (tag) => hrefPattern.exec(tag[0])?.[1] ?? "",
+    );
+    expect(hrefs.length).toBeGreaterThanOrEqual(3);
+    for (const href of hrefs) {
+        const response = await request(href);
+        expect(response.status).toBe(200);
+        const body = await response.arrayBuffer();
+        expect(body.byteLength).toBeGreaterThan(0);
+    }
 });
 
 test.each(["/api/snapshot", "/v1/snapshot"])("refuses %s for a foreign Host header", async (path) => {

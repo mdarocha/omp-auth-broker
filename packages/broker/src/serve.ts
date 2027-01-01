@@ -20,6 +20,7 @@ import { createModelCatalog } from "./model-catalog";
 import { declineMcpUpload } from "./mcp-upload";
 import { defaultUsageProvider } from "@oh-my-pi/pi-ai/usage/registry";
 import type { Endpoint } from "./endpoint";
+import faviconIco from "../../ui/src/icons/favicon.ico" with { type: "file" };
 import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
 import { handleBrokerRequest } from "./gate";
 import { json } from "./http";
@@ -126,6 +127,10 @@ function startPublicServer(
         routes: {
             ...bindEndpoints(endpoints, respond),
             "/": uiIndex,
+            "/favicon.ico": () =>
+                new Response(Bun.file(faviconIco), {
+                    headers: { "cache-control": "public, max-age=86400", "content-type": "image/x-icon" },
+                }),
             "/requests": uiIndex,
             "/v1": broker,
             "/v1/*": broker,

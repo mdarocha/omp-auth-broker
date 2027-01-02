@@ -124,6 +124,26 @@ describe("activity log", () => {
         ]);
     });
 
+    test("adds up the tokens of each provider per day, most used provider first", () => {
+        const openai = { ...modelCall("gpt", 1), provider: "openai" };
+        log.recordUsage(ALICE, [modelCall("claude", 5), modelCall("claude-haiku", 10), openai]);
+        log.recordUsage(BOB, [openai, openai]);
+        const old = new Database(databasePath());
+        old.run("UPDATE usage SET at = at - 2 * 86400000 WHERE model = 'claude-haiku'");
+        old.run("UPDATE usage SET at = at - 31 * 86400000 WHERE caller = ? AND model = 'gpt'", [ALICE.id]);
+        old.close();
+
+        const { days, providers } = log.dailyUsage();
+        expect(days).toHaveLength(30);
+        expect(days.toSorted()).toEqual(days);
+        expect(providers.map(({ id, tokens }) => [id, tokens.length, tokens.slice(-3)])).toEqual([
+            ["anthropic", 30, [25, 0, 20]],
+            ["openai", 30, [0, 0, 32]],
+        ]);
+        expect(log.dailyUsage(ALICE.id).providers.map(({ id }) => id)).toEqual(["anthropic"]);
+        expect(log.dailyUsage("").providers).toEqual([]);
+    });
+
     test("drops the oldest requests only once the database is too big, and never usage in its window", async () => {
         log.recordUsage(ALICE, [modelCall("claude", 1)]);
         for (let index = 0; index < 10_000; index += 1) {

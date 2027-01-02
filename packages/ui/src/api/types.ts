@@ -238,4 +238,12 @@ export const activitySchema = z
 
 export type Activity = z.infer<typeof activitySchema>;
 
+const providerTokensSchema = z.object({ id: z.string(), tokens: z.array(z.number()) }).passthrough();
+
+export const dailyUsageSchema = z
+    .object({ days: z.array(z.string()), providers: z.array(providerTokensSchema) })
+    .passthrough();
+
+export type DailyUsage = z.infer<typeof dailyUsageSchema>;
+
 export type AsyncState<T> = { phase: "loading" } | { phase: "ready"; data: T } | { phase: "error"; message: string };

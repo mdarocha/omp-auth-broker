@@ -49,6 +49,12 @@ export function controlEndpoints(context: ControlContext): EndpointTable {
         },
         "/api/snapshot": { GET: { handle: () => snapshotRoute(context) } },
         "/api/usage": { GET: { handle: () => usageRoute(context) } },
+        "/api/usage/daily": {
+            GET: {
+                audience: "everyone",
+                handle: (_, caller) => json(context.activity.dailyUsage(visibleCaller(context, caller))),
+            },
+        },
         "/api/version": { GET: { audience: "everyone", handle: versionRoute } },
         "/api/whoami": { GET: { audience: "everyone", handle: (_, caller) => whoamiRoute(context, caller) } },
     };

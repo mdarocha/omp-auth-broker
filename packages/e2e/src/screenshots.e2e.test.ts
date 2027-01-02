@@ -1,10 +1,12 @@
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 import { expect, test } from "bun:test";
+import { join, resolve } from "node:path";
 import type { Caller } from "../../broker/src/identity";
 import { chromium } from "@playwright/test";
+import { Database } from "bun:sqlite";
+import { getConfigRootDir } from "@oh-my-pi/pi-utils";
 import { mkdir } from "node:fs/promises";
 import { openActivityLog } from "../../broker/src/activity";
-import { resolve } from "node:path";
 import { startTestApp } from "./fixture";
 import type { TestApp } from "./fixture";
 import type { UsageReport } from "@oh-my-pi/pi-ai";
@@ -115,6 +117,10 @@ function normalizeVolatileTimestamps(): void {
     document.querySelectorAll('section[aria-labelledby="usage-heading"] table tbody tr').forEach((row) => {
         setAbsoluteRelative(row.querySelector("td.numeric:not(.usage-amount)")); // Reset
     });
+    const firstDay = document.querySelector(".usage-chart__axis span");
+    if (firstDay) {
+        firstDay.textContent = "Dec 7";
+    }
     document.querySelectorAll('section[aria-labelledby="activity-heading"] :is(tbody, tfoot) tr').forEach((row) => {
         setAbsoluteRelative(row.querySelector("td:last-child"));
     });
@@ -181,6 +187,19 @@ async function seedRequests(): Promise<void> {
         log.recordUsage(client, entries);
     }
     log.close();
+    spreadUsageOverDays();
+}
+
+/** Copies today's usage to the days before it, in amounts that vary but are the same on every run. */
+function spreadUsageOverDays(): void {
+    const database = new Database(join(getConfigRootDir(), "auth-broker.activity.db"));
+    database.run(
+        `WITH RECURSIVE ages(age) AS (SELECT 1 UNION ALL SELECT age + 1 FROM ages WHERE age < 29)
+         INSERT INTO usage SELECT at - age * 86400000, caller, node, provider, model, 0,
+             tokens * ((age * 7 + length(provider) * 5) % 11) / 10, 0
+         FROM usage, ages WHERE age % 7 NOT IN (2, 3)`,
+    );
+    database.close();
 }
 
 async function openProviderPicker(page: Page, addProviderButton: Locator): Promise<Locator> {
@@ -262,7 +281,7 @@ test("refreshes README screenshots from the live UI", async () => {
         await page.goto(app.baseUrl, { waitUntil: "domcontentloaded" });
         expect(await page.title()).toBe("omp auth broker");
 
-        const usageHeading = page.getByRole("heading", { name: "Usage" });
+        const usageHeading = page.getByRole("heading", { exact: true, name: "Usage" });
         const usageSection = page.locator('section.section[aria-labelledby="usage-heading"]');
         const addProvider = page.locator('button[aria-controls="provider-picker"]');
         await page.waitForFunction(

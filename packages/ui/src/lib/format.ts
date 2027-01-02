@@ -61,6 +61,19 @@ export function formatShortDate(value: number): string {
     return shortDate.format(value);
 }
 
+const compactNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1, notation: "compact" });
+
+export function formatTokens(value: number): string {
+    return compactNumber.format(value);
+}
+
+const monthDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+
+/** Takes a day without a time zone, as `YYYY-MM-DD`. */
+export function formatDay(day: string): string {
+    return monthDay.format(Date.parse(day));
+}
+
 const smallDollars = new Intl.NumberFormat("en-US", {
     currency: "USD",
     maximumFractionDigits: 6,

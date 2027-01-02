@@ -57,6 +57,8 @@ const STATUS_EXPLANATIONS: Record<string, string> = {
     unknown: "The provider did not report a status for this limit.",
 };
 
+const STATUSES_BY_SEVERITY = ["unknown", "ok", "warning", "exhausted"];
+
 function UsedAmount({ amount }: { amount: UsageAmount }) {
     const fraction = usedFraction(amount);
     return (
@@ -84,8 +86,14 @@ const COLUMNS: Column<ReportedLimit>[] = [
         header: "Provider",
         className: "provider-cell",
         cell: ({ report }) => <ProviderName providerId={report.provider} />,
+        sortValue: ({ report }) => report.provider,
     },
-    { key: "identity", header: "Identity", cell: ({ report }) => reportIdentity(report) },
+    {
+        key: "identity",
+        header: "Identity",
+        cell: ({ report }) => reportIdentity(report),
+        sortValue: ({ report }) => reportIdentity(report),
+    },
     {
         key: "limit",
         header: "Limit",
@@ -95,18 +103,21 @@ const COLUMNS: Column<ReportedLimit>[] = [
                 {limit.window?.label && <small>{limit.window.label}</small>}
             </>
         ),
+        sortValue: ({ limit }) => limit.label,
     },
     {
         key: "used",
         header: "Used / limit",
         className: "numeric usage-amount",
         cell: ({ limit }) => <UsedAmount amount={limit.amount} />,
+        sortValue: ({ limit }) => usedFraction(limit.amount),
     },
     {
         key: "reset",
         header: "Reset",
         className: "numeric",
         cell: ({ limit }) => <DateWithAge at={limit.window?.resetsAt} fallback="—" />,
+        sortValue: ({ limit }) => limit.window?.resetsAt,
     },
     {
         key: "status",
@@ -118,6 +129,7 @@ const COLUMNS: Column<ReportedLimit>[] = [
                 explanation={STATUS_EXPLANATIONS[status || "unknown"] ?? STATUS_EXPLANATIONS.unknown}
             />
         ),
+        sortValue: ({ limit: { status } }) => STATUSES_BY_SEVERITY.indexOf(status || "unknown"),
     },
 ];
 

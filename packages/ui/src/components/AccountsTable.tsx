@@ -11,8 +11,12 @@ import { StatusBadge } from "./StatusBadge";
 import trash from "lucide-static/icons/trash-2.svg" with { type: "text" };
 import { useVault } from "../state/VaultContext";
 
+function isDisabled({ credential, disabled }: Credential): boolean {
+    return Boolean(disabled || credential.disabled);
+}
+
 function AccountStatus({ account }: { account: Credential }) {
-    return account.disabled || account.credential.disabled ? (
+    return isDisabled(account) ? (
         <StatusBadge
             kind="disabled"
             label="Disabled"
@@ -62,21 +66,35 @@ const COLUMNS: Column<Credential>[] = [
         header: "Provider",
         className: "provider-cell",
         cell: ({ provider }) => <ProviderName providerId={provider} />,
+        sortValue: ({ provider }) => provider,
     },
-    { key: "identity", header: "Identity", cell: accountName },
-    { key: "type", header: "Type", className: "mono", cell: ({ credential }) => credential.type.replace("_", " ") },
-    { key: "status", header: "Status", cell: (account) => <AccountStatus account={account} /> },
+    { key: "identity", header: "Identity", cell: accountName, sortValue: accountName },
+    {
+        key: "type",
+        header: "Type",
+        className: "mono",
+        cell: ({ credential }) => credential.type.replace("_", " "),
+        sortValue: ({ credential }) => credential.type,
+    },
+    {
+        key: "status",
+        header: "Status",
+        cell: (account) => <AccountStatus account={account} />,
+        sortValue: (account) => Number(isDisabled(account)),
+    },
     {
         key: "expires",
         header: "Expires",
         className: "numeric",
         cell: ({ credential }) => <DateWithAge at={credential.expires} fallback="No expiry" />,
+        sortValue: ({ credential }) => credential.expires,
     },
     {
         key: "refresh",
         header: "Refresh in",
         className: "numeric",
         cell: ({ rotatesInMs }) => (rotatesInMs === null ? "—" : relativeTime(rotatesInMs)),
+        sortValue: ({ rotatesInMs }) => rotatesInMs,
     },
     {
         key: "actions",

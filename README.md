@@ -13,7 +13,7 @@ Without an [ACL](#access-control), anyone who can reach the service can use the 
 
 ## Web UI and vault
 
-Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports each credential's provider limits. Client activity shows the calls, tokens and cost of the last 30 days by client or by model. A client is a user's device, or all nodes that share the same Tailscale tags, so short-lived CI runners count as one.
+Open the server root to manage the shared vault. The UI lists accounts, starts provider OAuth login, removes credentials, and shows account status and expiry. The Usage section reports each credential's provider limits. Client activity shows the calls, tokens and cost of the last 30 days by client, by model or by provider. Merge models counts a model as one across providers, along with its `-1m` variant in GitHub Copilot. A client is a user's device, or all nodes that share the same Tailscale tags, so short-lived CI runners count as one. Click a column header to sort any table.
 
 ![The auth broker UI showing connected accounts and usage](docs/screenshots/overview.png)
 

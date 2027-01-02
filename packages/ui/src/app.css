@@ -1005,6 +1005,9 @@ td small {
     padding: 0;
     border: 0;
     background: transparent;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    white-space: nowrap;
     cursor: pointer;
 }
 

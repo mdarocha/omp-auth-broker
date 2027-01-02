@@ -1,4 +1,7 @@
+import type { Sort, SortValue } from "../lib/sortRows";
 import type { ComponentChildren } from "preact";
+import { sortRows } from "../lib/sortRows";
+import { useState } from "preact/hooks";
 
 export interface Column<T> {
     /** Also the name to sort by, if the column is sortable. */
@@ -6,18 +9,14 @@ export interface Column<T> {
     header: string;
     /** Hides the header from view, for columns that explain themselves. */
     isHeaderHidden?: boolean;
-    isSortable?: boolean;
     className?: string;
     cell: (row: T) => ComponentChildren;
+    /** What to sort the rows by. Without it, the column cannot be sorted. */
+    sortValue?: (row: T) => SortValue;
 }
 
-export interface Sort {
-    key: string;
-    isAscending: boolean;
-}
-
-interface Sorting {
-    sort: Sort;
+export interface Sorting {
+    sort: Sort | undefined;
     onSort: (sort: Sort) => void;
 }
 
@@ -29,26 +28,32 @@ interface DataTableProps<T> {
     footer?: ComponentChildren;
     rowKey: (row: T) => number | string;
     rows: T[];
-    /** Without it, no column can be sorted. */
+    /** For callers that sort `rows` themselves. Without it, the table does. */
     sorting?: Sorting;
 }
 
-function HeaderCell<T>({ column, sorting }: { column: Column<T>; sorting?: Sorting }) {
-    const { header, isHeaderHidden, isSortable, key } = column;
-    if (!sorting || !isSortable) {
+interface HeaderCellProps<T> {
+    column: Column<T>;
+    rows: T[];
+    sorting: Sorting;
+}
+
+function HeaderCell<T>({ column, rows, sorting: { onSort, sort } }: HeaderCellProps<T>) {
+    const { header, isHeaderHidden, key, sortValue } = column;
+    if (!sortValue) {
         return <th>{isHeaderHidden ? <span className="sr-only">{header}</span> : header}</th>;
     }
 
-    const { onSort, sort } = sorting;
-    const isActive = sort.key === key;
-    const direction = sort.isAscending ? "ascending" : "descending";
+    const isActive = sort?.key === key;
+    const direction = sort?.isAscending ? "ascending" : "descending";
+    const toggle = () => {
+        // Text starts from A, and numbers from the largest.
+        const isText = rows.some((row) => typeof sortValue(row) === "string");
+        onSort({ key, isAscending: isActive ? !sort.isAscending : isText });
+    };
     return (
         <th aria-sort={isActive ? direction : "none"}>
-            <button
-                className="sort-button"
-                type="button"
-                onClick={() => onSort({ key, isAscending: isActive && !sort.isAscending })}
-            >
+            <button className="sort-button" type="button" onClick={toggle}>
                 {header}
             </button>
         </th>
@@ -56,18 +61,25 @@ function HeaderCell<T>({ column, sorting }: { column: Column<T>; sorting?: Sorti
 }
 
 export function DataTable<T>({ caption, className, columns, footer, rowKey, rows, sorting }: DataTableProps<T>) {
+    const [ownSort, setOwnSort] = useState<Sort>();
+    const sortedRows = sorting ? rows : sortRows(rows, columns, ownSort);
     return (
         <table className={className}>
             {caption && <caption>{caption}</caption>}
             <thead>
                 <tr>
                     {columns.map((column) => (
-                        <HeaderCell key={column.key} column={column} sorting={sorting} />
+                        <HeaderCell
+                            key={column.key}
+                            column={column}
+                            rows={rows}
+                            sorting={sorting ?? { sort: ownSort, onSort: setOwnSort }}
+                        />
                     ))}
                 </tr>
             </thead>
             <tbody>
-                {rows.map((row) => (
+                {sortedRows.map((row) => (
                     <tr key={rowKey(row)}>
                         {columns.map(({ cell, className: cellClass, header, key }) => (
                             <td key={key} className={cellClass} data-label={header}>

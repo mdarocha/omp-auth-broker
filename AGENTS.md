@@ -35,7 +35,7 @@ The `serve` command accepts only `--settings=<path>`. That JSON file carries `po
 
 `packages/broker/src/endpoint.ts` wraps every endpoint with the host check, caller, ACL audience, error response, log line and activity record. An endpoint is for admins only unless its `audience` is `"everyone"`. `activity.ts` records each request; `request-queries.ts` reads them for `/api/activity` (the latest, grouped) and `/api/requests` (one page). It **MUST NOT** store bodies or unknown paths. Rows go only when the database outgrows `MAX_DATABASE_BYTES`, but usage of the last 30 days always stays, because ACL budgets count it. Change the schema by appending to `MIGRATIONS`.
 
-UI tables are `Column` lists rendered by `packages/ui/src/components/DataTable.tsx`. The requests page keeps its state in its URL, which has the same parameters as `/api/requests`; searching, sorting and paging happen in SQLite.
+UI tables are `Column` lists rendered by `packages/ui/src/components/DataTable.tsx`, which sorts them by a click on a header. Every column except for actions **MUST** have a `sortValue`. The requests page keeps its state in its URL, which has the same parameters as `/api/requests`; searching, sorting and paging happen in SQLite.
 
 ## Security invariants
 
@@ -104,7 +104,7 @@ curl -sf http://127.0.0.1:8765/api/usage
 curl -sf http://127.0.0.1:8765/api/version
 ```
 
-Check the UI at `http://127.0.0.1:8765/`: Accounts must show credential state and refresh timing, and list disabled providers with an Enable button, Add must list providers, Login must display its OAuth flow, and Usage must show credential limits (refreshing itself every 30s). Client activity must show 30-day usage per client or per model, with one row for all nodes that share their tags. Recent requests must show at most 20 rows with repeats as ×N, and link to `/requests`, which must search, filter, sort and page. With an ACL, Your access shows the caller's grants and limits, and callers without `broker:admin` see only that and their own activity. There is no header or numbered subheads; the only footer content is the short build commit from `/api/version`, sourced from `packages/broker/src/build-info.ts`.
+Check the UI at `http://127.0.0.1:8765/`: Accounts must show credential state and refresh timing, and list disabled providers with an Enable button, Add must list providers, Login must display its OAuth flow, and Usage must show credential limits (refreshing itself every 30s). Client activity must show 30-day usage per client, per model or per provider, with one row for all nodes that share their tags, and merge models on request. Recent requests must show at most 20 rows with repeats as ×N, and link to `/requests`, which must search, filter, sort and page. With an ACL, Your access shows the caller's grants and limits, and callers without `broker:admin` see only that and their own activity. There is no header or numbered subheads; the only footer content is the short build commit from `/api/version`, sourced from `packages/broker/src/build-info.ts`.
 
 ## Style
 

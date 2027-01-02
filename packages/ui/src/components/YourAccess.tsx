@@ -11,13 +11,13 @@ const METRIC_LABELS: Record<LimitStatus["metric"], string> = {
     tokens: "Tokens",
 };
 
+const providerNames = ({ providers }: LimitStatus): string =>
+    providers.map((name) => name.replace("provider:", "")).join(", ");
+const limitName = ({ metric, window }: LimitStatus): string => `${METRIC_LABELS[metric]} per ${window}`;
+
 const COLUMNS: Column<LimitStatus>[] = [
-    {
-        key: "providers",
-        header: "Providers",
-        cell: ({ providers }) => providers.map((name) => name.replace("provider:", "")).join(", "),
-    },
-    { key: "limit", header: "Limit", cell: ({ metric, window }) => `${METRIC_LABELS[metric]} per ${window}` },
+    { key: "providers", header: "Providers", cell: providerNames, sortValue: providerNames },
+    { key: "limit", header: "Limit", cell: limitName, sortValue: limitName },
     {
         key: "used",
         header: "Used",
@@ -26,6 +26,7 @@ const COLUMNS: Column<LimitStatus>[] = [
             const format = metric === "costUsd" ? formatDollars : formatCount;
             return `${format(used)} / ${format(limit)}`;
         },
+        sortValue: ({ limit, used }) => used / limit,
     },
     {
         key: "status",
@@ -40,6 +41,7 @@ const COLUMNS: Column<LimitStatus>[] = [
             ) : (
                 <StatusBadge kind="ok" label="OK" explanation="Within the limit." />
             ),
+        sortValue: ({ limit, used }) => Number(used >= limit),
     },
 ];
 

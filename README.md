@@ -17,6 +17,8 @@ Open the server root to manage the shared vault. The UI lists accounts, starts p
 
 ![The auth broker UI showing connected accounts and usage](docs/screenshots/overview.png)
 
+Usage by provider charts the tokens of the last 30 days, and each provider's share of them. Point at a day to see its numbers.
+
 Recent requests shows the latest 20 requests to the broker, inference included, with repeated ones folded into one row. View all requests opens the whole log at `/requests`, where you can search, filter, sort and page through it. The URL keeps the current view, so you can bookmark it.
 
 ![The requests page listing requests with their model, caller, tokens, cost and status](docs/screenshots/requests.png)
@@ -203,6 +205,7 @@ Nothing is deleted until the database outgrows 64 MiB, which is several hundred 
 ```sh
 curl https://broker.your-tailnet.ts.net/api/whoami    # your identity, grants and limits
 curl https://broker.your-tailnet.ts.net/api/activity  # usage per client and model, latest requests
+curl https://broker.your-tailnet.ts.net/api/usage/daily  # tokens per provider and day
 curl 'https://broker.your-tailnet.ts.net/api/requests?status=4&hours=24'  # refused in the last day
 ```
 

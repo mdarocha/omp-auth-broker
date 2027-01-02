@@ -11,6 +11,8 @@ import type { RequestQueries } from "./request-queries";
 /** How far back usage counts, for totals and for ACL limits. */
 export const USAGE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** Today included, so the first day starts inside the usage window. */
+const CHART_DAYS = 30;
 const ACTIVITY_FILE_NAME = "auth-broker.activity.db";
 const MAX_DATABASE_BYTES = 64 * 1024 * 1024;
 const TRIM_INTERVAL_MS = 60 * 60 * 1000;
@@ -61,6 +63,14 @@ export interface CallerUsage extends UsageTotal {
     node: string | null;
 }
 
+/** Tokens per provider and day, in the time zone of the broker's host. */
+export interface DailyUsage {
+    /** The last 30 days as `YYYY-MM-DD`, oldest first. */
+    days: string[];
+    /** Most tokens first. `tokens` has one entry per day. */
+    providers: { id: string; tokens: number[] }[];
+}
+
 interface AnsweredRequest {
     durationMs: number;
     method: string;
@@ -71,6 +81,8 @@ interface AnsweredRequest {
 /** Every request the broker answered, and the usage reported to it. Never holds prompts, replies or credentials. */
 export interface ActivityLog extends RequestQueries {
     close: () => void;
+    /** Covers every caller unless one is named. */
+    dailyUsage: (caller?: string) => DailyUsage;
     /** Adds what an inference request used, which is only known once its reply has ended. */
     recordModelCall: (requestId: number, entry: ObservedUsageEntry, durationMs: number) => void;
     /** Returns the id of the recorded request. */
@@ -211,7 +223,11 @@ function createWriters(database: Database): Pick<ActivityLog, "recordModelCall" 
     };
 }
 
-function createUsageQueries(database: Database): Pick<ActivityLog, "usageByCaller" | "usageSince"> {
+function sum(values: number[]): number {
+    return values.reduce((total, value) => total + value, 0);
+}
+
+function createUsageQueries(database: Database): Pick<ActivityLog, "dailyUsage" | "usageByCaller" | "usageSince"> {
     const selectUsage = database.query<CallerUsage, { caller: string | null; since: number }>(
         `SELECT caller, CASE WHEN caller LIKE 'tag:%' THEN NULL ELSE node END AS node, provider, model,
                 SUM(requests) AS requests, SUM(tokens) AS tokens, SUM(cost_usd) AS costUsd, MAX(at) AS lastSeen
@@ -222,8 +238,31 @@ function createUsageQueries(database: Database): Pick<ActivityLog, "usageByCalle
         `SELECT provider, SUM(requests) AS requests, SUM(tokens) AS tokens, SUM(cost_usd) AS costUsd
          FROM usage WHERE caller = $caller AND at >= $since GROUP BY provider`,
     );
+    // SQLite names the days here and below, so that both use the same time zone.
+    const selectDays = database.query<{ day: string }, []>(
+        `WITH RECURSIVE ages(age) AS (SELECT ${CHART_DAYS - 1} UNION ALL SELECT age - 1 FROM ages WHERE age > 0)
+         SELECT date('now', 'localtime', -age || ' days') AS day FROM ages`,
+    );
+    const selectDaily = database.query<
+        { day: string; provider: string; tokens: number },
+        { caller: string | null; since: number }
+    >(
+        `SELECT date(at / 1000, 'unixepoch', 'localtime') AS day, provider, SUM(tokens) AS tokens
+         FROM usage WHERE at >= $since AND ($caller IS NULL OR caller = $caller) GROUP BY 1, 2`,
+    );
 
     return {
+        dailyUsage: (caller) => {
+            const days = selectDays.all().map(({ day }) => day);
+            const rows = selectDaily
+                .all({ caller: caller ?? null, since: Date.now() - USAGE_WINDOW_MS })
+                .filter(({ day, tokens }) => tokens > 0 && days.includes(day));
+            const providers = [...Map.groupBy(rows, ({ provider }) => provider)].map(([id, used]) => ({
+                id,
+                tokens: days.map((day) => used.find((row) => row.day === day)?.tokens ?? 0),
+            }));
+            return { days, providers: providers.toSorted((a, b) => sum(b.tokens) - sum(a.tokens)) };
+        },
         usageByCaller: (caller) => selectUsage.all({ caller: caller ?? null, since: Date.now() - USAGE_WINDOW_MS }),
         usageSince: (caller, since) => selectTotals.all({ caller, since }),
     };

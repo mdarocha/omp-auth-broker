@@ -1,6 +1,7 @@
 import type {
     Activity,
     Credential,
+    DailyUsage,
     LoginStartResult,
     LoginStatusResult,
     Provider,
@@ -13,6 +14,7 @@ import type {
 } from "./types";
 import {
     activitySchema,
+    dailyUsageSchema,
     disabledProvidersSchema,
     loginStartResultSchema,
     loginStatusResultSchema,
@@ -108,6 +110,10 @@ export async function getWhoami(): Promise<Whoami> {
 
 export async function getActivity(): Promise<Activity> {
     return fetchJson("/api/activity", activitySchema);
+}
+
+export async function getDailyUsage(): Promise<DailyUsage> {
+    return fetchJson("/api/usage/daily", dailyUsageSchema);
 }
 
 export async function getRequests(query: URLSearchParams): Promise<RequestPage> {

@@ -5,6 +5,7 @@ import { ClientActivity } from "./ClientActivity";
 import { DataTable } from "./DataTable";
 import { EmptyState } from "./EmptyState";
 import { getActivity } from "../api/client";
+import { ProviderUsage } from "./ProviderUsage";
 import { recentRequestColumns } from "./requestColumns";
 import { REQUESTS_PATH } from "../lib/paths";
 import { Section } from "./Section";
@@ -57,6 +58,7 @@ export function Activity() {
     const [activity] = useAsyncData(getActivity, REFRESH_INTERVAL_MS);
     return (
         <>
+            <ProviderUsage />
             <ClientActivity activity={activity} />
             <RecentRequests activity={activity} />
         </>

@@ -104,6 +104,33 @@ test.serial(
 );
 
 test.serial(
+    "charts each provider's share of the tokens, and of a single day's",
+    () =>
+        withUi(
+            async ({ page }) => {
+                const card = page.getByRole("region", { name: "Usage by provider" });
+                await card.getByText("Last 30 days").waitFor();
+                const shares = card.getByRole("listitem");
+                expect(await shares.allInnerTexts()).toEqual([
+                    expect.stringMatching(/openrouter\s+1\.2M\s+100%/),
+                    expect.stringMatching(/anthropic\s+2K\s+0%/),
+                ]);
+
+                const days = card.locator(".usage-chart__day");
+                expect(await days.count()).toBe(30);
+                await days.first().hover();
+                await card.getByText("Last 30 days").waitFor({ state: "detached" });
+                expect(await shares.allInnerTexts()).toEqual([
+                    expect.stringMatching(/openrouter\s+0\s+0%/),
+                    expect.stringMatching(/anthropic\s+0\s+0%/),
+                ]);
+            },
+            { seed: seedActivity },
+        ),
+    UI_TEST_TIMEOUT_MS,
+);
+
+test.serial(
     "keeps an account when its removal is not confirmed",
     () =>
         withUi(async ({ page }) => {
